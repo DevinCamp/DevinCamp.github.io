@@ -39,6 +39,23 @@ assert.equal(S.fade.fn([...quiet10, C(10, 13.2, 10, 13)]).dir, -1, "big green: f
 assert.equal(S.fade.fn([...quiet10, C(10, 10, 7, 7.2)]).dir, 1, "big red: fade up");
 assert.equal(S.fade.fn([...quiet10, C(10, 11, 9.8, 10.9)]), null);
 
+// trend sweep + engulfing / pin bar
+{ const up = [C(100, 102, 99, 101), C(101, 103, 100, 102), C(102, 104, 101, 103), C(103, 105, 102, 104), C(104, 106, 103, 105),
+    C(105, 107, 104, 106), C(106, 108, 105, 107), C(107, 109, 106, 108), C(108, 110, 107, 109)];     // 9 rising candles, range 3
+  // the swing low (lowest low of the 5 candles before the last 3) is 103
+  const pull = [C(109, 109.5, 106, 106.5), C(106.5, 107, 104, 104.5)];                                // pullback, red
+  const bullEng = C(104.2, 106.8, 102.5, 106.6);                                                     // dips to 102.5 < 103, engulfs, closes above
+  assert.equal(S.sweep.fn([...up, ...pull, bullEng]).dir, 1, "uptrend + sweep + bullish engulfing");
+  assert.match(S.sweep.fn([...up, ...pull, bullEng]).why, /bullish engulfing/);
+  assert.equal(S.sweep.fn([...up, ...pull, C(104.2, 106.8, 103.5, 106.6)]), null, "no sweep below the swing low");
+  assert.equal(S.sweep.fn([...up, ...pull, C(104.4, 104.6, 102.5, 103.2)]), null, "swept but no engulfing or hammer");
+  const flip = x => C(-x.o, -x.l, -x.h, -x.c);                                                       // mirror image for DOWN
+  assert.equal(S.sweep.fn([...up, ...pull, bullEng].map(flip)).dir, -1, "downtrend + sweep of swing high + bearish engulfing");
+  const flat = Array.from({ length: 9 }, () => C(105, 106.5, 103.5, 105.2));
+  assert.equal(S.sweep.fn([...flat, ...pull, bullEng]), null, "no trend, no signal");
+  assert.equal(S.sweep.fn([...pull, bullEng]), null, "too few candles");
+  assert.equal(Object.keys(S).at(-1), "sweep", "added after the original five"); }
+
 // ---- betting rule: needs a signal AND a 3-pt edge on the signal's side after the 8-pt tilt
 const up3 = [C(1, 3, 1, 2), C(2, 4, 2, 3), C(3, 5, 3, 4)];
 let r = candleDecide("momentum", up3, 0.50, { bid: 0.49, ask: 0.51, askSize: 100, bidSize: 100 });
@@ -90,7 +107,7 @@ const past = Math.floor(Date.now() / 1000 / 900) * 900 - 900, b0 = mem.get("cpap
 globalThis.fetch = kalshi({ settledClose: past });
 const rep = await rr.paperReport();
 const mrow = rep.strategies.find(x => x.name === "momentum"); assert.equal(mrow.bets, 1); assert.equal(mrow.wins, 1); assert(mrow.pnl > 0);
-assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 6); assert.equal(rep.liveStrategy, "model");
+assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 7); assert.equal(rep.liveStrategy, "model");
 assert.equal(mrow.verdict, "too few", "1 bet is too few to judge"); assert(mrow.breakEven > 0 && mrow.breakEven < 1);
 assert.equal(rep.strategies[0].baseline, true); assert.equal(rep.strategies[0].verdict, "no bets");
 
