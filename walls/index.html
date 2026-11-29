@@ -968,7 +968,7 @@ function paperHtml() {
   const prev = P.prev && P.prev.bets ? `<div style="font-size:11px">Previous record (market-list prices, now retired): ${P.prev.bets} bets, ${usd(P.prev.pnl)} at $${A.flat} flat stakes.</div>` : "";
   return `<div style="margin-top:10px"><b style="color:var(--text)">Paper trading · BTC · no real money · model only</b>` +
     (P.sims || []).map(one).join("") + `<div style="margin-top:4px">${diag}</div>` + lag + trv + lagLast + prev +
-    stratTable(P) + `<div style="font-size:11px">Candle strategies use 1-minute candles of the official index. A signal moves the model's odds 8 points its way, and a strategy bets only when its side then has the usual 3-point edge. Set the Cloudflare secret LIVE_STRATEGY to a strategy name (momentum, engulfing, hammer, breakout, fade) to trade it with real money; unset = the settle model.</div>` +
+    stratTable(P) + `<div style="font-size:11px">Candle strategies use 1-minute candles of the official index. A signal moves the model's odds 8 points its way, and a strategy bets only when its side then has the usual 3-point edge. Set the Cloudflare secret LIVE_STRATEGY to a strategy name (momentum, engulfing, hammer, breakout, fade, sweep) to trade it with real money; unset = the settle model.</div>` +
     (bd ? `<table class="cpt"><thead><tr><th>Where the P&amp;L comes from</th><th>Bets</th><th>Won</th><th>$${A.flat} flat P&amp;L</th></tr></thead><tbody>${bd}</tbody></table>` : "") +
     (dd ? `<table class="cpt"><thead><tr><th>Day (UTC)</th><th>Bets</th><th>Won</th><th>$${A.flat} flat P&amp;L</th></tr></thead><tbody>${dd}</tbody></table>` +
       (days.length > 1 ? `<div style="font-size:11px">Best day ${usd(best)}, worst day ${usd(worst)}.</div>` : "") : "") +

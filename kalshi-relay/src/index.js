@@ -723,7 +723,7 @@ function lastTrade(j) {
   return best;
 }
 let LIVE_RETRY_MS = 1000;
-const RELAY_VERSION = "2026-11-27.warmup";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-11-29.sweep";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -802,6 +802,28 @@ function paperEdge(q, bid, ask) {
   const ey = q - (yesP + kalshiFee(yesP)), en = (1 - q) - (noP + kalshiFee(noP));
   return ey >= en ? { side: "yes", edge: +ey.toFixed(3), price: +yesP.toFixed(3) } : { side: "no", edge: +en.toFixed(3), price: +noP.toFixed(3) };
 }
+// Sixth strategy (paper only unless LIVE_STRATEGY names it): the "trend, pullback, liquidity sweep, then an engulfing
+// or pin bar back with the trend" setup. Added after the other five so Object.keys keeps their order.
+// Uptrend = the 9 candles before the last 3 rose at least `trend` × the usual candle range. Sweep = one of the last 3
+// candles dipped below the lowest low of the `n` candles before them, and the last candle closed back above it.
+// Trigger = bullish engulfing or hammer on the last candle. Mirror image for DOWN.
+CANDLE_STRATS.sweep = { label: "trend sweep + engulf/pin", about: "in a trend, a pullback sweeps the last swing low/high, then an engulfing or pin bar turns back with the trend",
+  reason: "traders who sold the stop run below the swing low (or bought the one above the high) and are wrong-footed when the trend resumes",
+  params: { n: 5, trend: 1 }, vary: [{ n: 4, trend: 1 }, { n: 6, trend: 1 }],
+  fn: (cs, { n = 5, trend = 1 } = {}) => {
+    if (cs.length < n + 6) return null;
+    const last = cs[cs.length - 1], recent = cs.slice(-3), swing = cs.slice(-(n + 3), -3), base = cs.slice(-12, -3);
+    const prior = cs.slice(0, -1), avg = prior.reduce((s, x) => s + (x.h - x.l), 0) / prior.length;
+    if (!(avg > 0) || base.length < 2) return null;
+    const net = base[base.length - 1].c - base[0].o;
+    const swLo = Math.min(...swing.map(x => x.l)), swHi = Math.max(...swing.map(x => x.h));
+    const eg = CANDLE_STRATS.engulfing.fn(cs), hm = CANDLE_STRATS.hammer.fn(cs);
+    const pat = d => eg && eg.dir === d ? (d > 0 ? "bullish engulfing" : "bearish engulfing") : hm && hm.dir === d ? (d > 0 ? "hammer" : "shooting star") : null;
+    if (net >= trend * avg && Math.min(...recent.map(x => x.l)) < swLo && last.c > swLo && pat(1))
+      return { dir: 1, why: `uptrend, swept the ${n}-candle swing low and closed back above it, then a ${pat(1)}` };
+    if (net <= -trend * avg && Math.max(...recent.map(x => x.h)) > swHi && last.c < swHi && pat(-1))
+      return { dir: -1, why: `downtrend, swept the ${n}-candle swing high and closed back below it, then a ${pat(-1)}` };
+    return null; } };
 const fmtPct = x => Math.round(x * 100) + "%", fmtC = x => (Math.round(x * 1000) / 10) + "¢", fmtPts = x => (Math.round(x * 1000) / 10).toFixed(1) + " pts";
 function paperFill(b, stake) {            // contracts bought and resulting profit for one settled bet
   const cost = b.price + b.fee, depth = b.depth != null ? b.depth : PAPER_DEPTH;
