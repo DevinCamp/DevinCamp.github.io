@@ -926,10 +926,20 @@ function stratTable(P) {         // candle strategies vs the model, $25 flat sta
   const usd = x => (x >= 0 ? "+$" : "−$") + Math.abs(x).toFixed(2), pct = x => Math.round(x * 100) + "%";
   const VERD = { edge: ["edge", "up", "won clearly more often than the prices paid imply (z ≥ 2)"], losing: ["losing", "down", "won clearly less often than break-even (z ≤ −2)"],
     luck: ["luck", "hint", "within luck of break-even (|z| < 2): no evidence either way yet"], "too few": ["too few", "hint", "fewer than 30 settled bets"], "no bets": ["–", "hint", "no settled bets yet"] };
-  const rows = P.strategies.map(s => { const v = VERD[s.verdict] || ["–", "hint", ""];
-    return `<tr><td>${s.label}${s.baseline ? ' <span class="hint">· baseline</span>' : ""}${s.name === P.liveStrategy ? ' <b style="color:var(--up)">· LIVE</b>' : ""}</td><td>${s.bets || 0}${s.open ? `<span class="hint">+${s.open}</span>` : ""}</td><td>${s.bets ? pct(s.wins / s.bets) : "–"}</td><td class="hint">${s.breakEven != null ? pct(s.breakEven) : "–"}</td><td class="${(s.pnl || 0) >= 0 ? "up" : "down"}">${s.bets ? usd(s.pnl) : "–"}</td><td class="${v[1]}" title="${v[2]}${s.z != null ? " · z " + s.z : ""}">${v[0]}</td></tr>`; }).join("");
-  return `<table class="cpt"><thead><tr><th>Strategy (paper, $25 flat)</th><th>Bets</th><th>Won</th><th title="win rate needed to break even at the prices paid, fees included">Need</th><th>P&amp;L</th><th title="is the record better than luck?">Luck?</th></tr></thead><tbody>${rows}</tbody></table>` +
-    `<div class="hint" style="font-size:11px">Need = win rate that breaks even at the prices paid (fees included). Luck? compares Won with Need: "luck" means the gap could be chance; it takes "edge" (2 standard errors) and 30+ bets to count. The settle model row is the baseline the candle filters have to beat.</div>`;
+  const esc = x => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const gMark = g => g.pass === true ? '<span class="up">✓</span>' : g.pass === false ? '<span class="down">✗</span>' : '<span class="hint">…</span>';
+  const rows = P.strategies.map(s => { const v = VERD[s.verdict] || ["–", "hint", ""], G = s.gates;
+    const gc = !G ? "–" : `<span class="${G.status === "passes" ? "up" : G.status === "fails" ? "down" : "hint"}" title="${esc(G.gates.map(g => (g.pass === true ? "✓ " : g.pass === false ? "✗ " : "… ") + g.name + ": " + g.detail).join("\n"))}">${G.passed}/7${G.status === "fails" ? " ✗" : ""}</span>`;
+    const pause = s.drift && s.drift.paused ? ' <b class="down" title="drift alarm">· ⏸ drift</b>' : s.shield ? ` <b style="color:#f2c057" title="${esc(s.shield)}">· ⏸ today</b>` : "";
+    return `<tr><td>${s.label}${s.baseline ? ' <span class="hint">· baseline</span>' : ""}${s.name === P.liveStrategy ? ' <b style="color:var(--up)">· LIVE</b>' : ""}${pause}</td><td>${s.bets || 0}${s.open ? `<span class="hint">+${s.open}</span>` : ""}</td><td>${s.bets ? pct(s.wins / s.bets) : "–"}</td><td class="hint">${s.breakEven != null ? pct(s.breakEven) : "–"}</td><td class="${(s.pnl || 0) >= 0 ? "up" : "down"}">${s.bets ? usd(s.pnl) : "–"}</td><td class="${v[1]}" title="${v[2]}${s.z != null ? " · z " + s.z : ""}">${v[0]}</td><td>${gc}</td></tr>`; }).join("");
+  const R = P.rules, gd = P.strategies.filter(s => s.gates).map(s => `<div style="margin-top:6px"><b>${s.label}</b> · ${s.gates.passed}/7 passed${s.gates.failed ? `, ${s.gates.failed} failed` : ""}${s.shield ? ` · <span style="color:#f2c057">paused today: ${esc(s.shield)}</span>` : ""}` +
+    s.gates.gates.map(g => `<div style="padding-left:10px">${gMark(g)} ${g.id}. ${g.name}: <span class="hint">${esc(g.detail)}</span></div>`).join("") +
+    (s.drift ? `<div style="padding-left:10px" class="hint">Drift alarm: ${s.drift.ready ? (s.drift.paused ? `<b class="down">paused</b>` : "OK") + ` · last ${R ? R.driftWindow : 20} bets ${usd(s.drift.recent)} vs floor ${usd(s.drift.floor)}` : `starts after ${s.drift.need} settled bets (has ${s.drift.n})`}</div>` : "") +
+    (s.heldBets ? `<div style="padding-left:10px" class="hint">Held by the risk rules: ${s.heldBets} bets that would have made ${usd(s.heldPnl)}</div>` : "") + `</div>`).join("");
+  return `<table class="cpt"><thead><tr><th>Strategy (paper, $25 flat)</th><th>Bets</th><th>Won</th><th title="win rate needed to break even at the prices paid, fees included">Need</th><th>P&amp;L</th><th title="is the record better than luck?">Luck?</th><th title="the 7 tests a strategy must pass before it may go live">Gates</th></tr></thead><tbody>${rows}</tbody></table>` +
+    `<div class="hint" style="font-size:11px">Need = win rate that breaks even at the prices paid (fees included). Luck? compares Won with Need: "luck" means the gap could be chance; it takes "edge" (2 standard errors) and 30+ bets to count. The settle model row is the baseline the candle filters have to beat. Gates = how many of the 7 tests a strategy passes (… = not enough data yet).</div>` +
+    (gd ? `<details style="font-size:11px;margin-top:4px"><summary>The 7 gates, risk rules and drift alarm</summary>` +
+      (R ? `<div class="hint" style="margin-top:4px">Risk rules (paper, $${R.paperPot} pot, $${R.flat} a bet): a strategy stops for the rest of the UTC day after ${R.lossStreak} losses in a row or −$${R.dailyLoss}; the live bot stops after ${R.liveLossStreak} real losses in a row. The drift alarm pauses a strategy (and the live bot, if it trades it) when its last ${R.driftWindow} bets fall below the worst 5% of its own record. Held bets are still tracked so the tests stay honest.</div>` : "") + gd + `</details>` : "");
 }
 function paperHtml() {
   if (S.product !== "BTC-USD") return "";
@@ -1545,7 +1555,7 @@ setInterval(pollQuote, 2000);
 const DK = { open: false, log: [], logAt: 0, resAt: 0 };
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const usd2 = x => x == null ? "—" : (x < 0 ? "−$" : "$") + Math.abs(x).toFixed(2), sgn2 = x => (x >= 0 ? "+" : "−") + "$" + Math.abs(x || 0).toFixed(2);
-const KIND_COL = { BET: "#3ddc97", PAPER: "#b49cff", CANDLE: "#e8a35f", SKIP: "#6aa8ff", HOLD: "#f2c057", MISS: "#9aaba4", SETTLE: "#f2c057", ERROR: "#ff8295", APP: "#5fd4e8", DAILY: "#c9a0ff" };
+const KIND_COL = { BET: "#3ddc97", PAPER: "#b49cff", CANDLE: "#e8a35f", SKIP: "#6aa8ff", HOLD: "#f2c057", MISS: "#9aaba4", SETTLE: "#f2c057", ERROR: "#ff8295", APP: "#5fd4e8", DAILY: "#c9a0ff", SHIELD: "#f2c057", DRIFT: "#ff8295" };
 async function loadDeskLog() { DK.logAt = Date.now(); try { DK.log = (await relayGet("/desklog")).log || []; } catch {} }
 function openDesk() {
   DK.open = true; $("desk").hidden = false; document.body.classList.remove("settings");
