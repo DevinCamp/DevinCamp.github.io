@@ -994,7 +994,7 @@ function liveHtml() {
     (L.lastErr ? `<div class="down" style="font-size:11px">Last error${L.lastErrAt ? " (" + tf.format(new Date(L.lastErrAt * 1000)) + ")" : ""}: ${L.lastErr.replace(/</g, "&lt;")}</div>` : "") +
     (L.balErr ? `<div class="down" style="font-size:11px">Balance: ${L.balErr.replace(/</g, "&lt;")}</div>` : "") +
     (rows ? `<table class="cpt"><thead><tr><th>Placed</th><th>Bet</th><th>Filled</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>` : "") +
-    `<div style="font-size:11px">Rules: same signal as paper trading, only ${(L.horizons || [300]).map(t => t / 60 + " min").join(", ")} before the close; at most ${Math.round((L.maxStake || 0.1) * 100)}% of the pot per bet (less on a small edge); one order per window, filled immediately or cancelled; stops for the day after losing ${Math.round((L.dailyLoss || 0.2) * 100)}% of the budget, and for good if the pot falls below ${usd(L.floor)}. It never uses more than the ${usd(L.budget)} budget plus its own winnings.</div>` +
+    `<div style="font-size:11px">Rules: same signal as paper trading, only ${(L.horizons || [300]).map(t => t / 60 + " min").join(", ")} before the close; at most ${Math.round((L.maxStake || 0.1) * 100)}% of the pot per bet (less on a small edge); one order per window, filled immediately or cancelled, paying at most ${L.limitCents != null ? L.limitCents : 1}¢ above the ask (never past the model's break-even); stops for the day after losing ${Math.round((L.dailyLoss || 0.2) * 100)}% of the budget, and for good if the pot falls below ${usd(L.floor)}. It never uses more than the ${usd(L.budget)} budget plus its own winnings.</div>` +
     (btn ? `<div style="margin-top:8px">${btn}</div>` : "") + `</div>`;
 }
 async function liveCtl(what) {

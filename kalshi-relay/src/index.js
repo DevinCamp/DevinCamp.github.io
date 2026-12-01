@@ -197,6 +197,7 @@ export class Relay extends DurableObject {
       budget: n(e.LIVE_BUDGET, 25), maxStake: Math.min(0.2, n(e.LIVE_MAX_STAKE, 0.10)), dailyLoss: n(e.LIVE_DAILY_LOSS, 0.20),
       floor: n(e.LIVE_FLOOR, 10), maxOrdersDay: n(e.LIVE_MAX_ORDERS_DAY, 30),
       horizons: String(e.LIVE_HORIZONS || "300").split(",").map(x => +x.trim()).filter(Boolean),
+      limitCents: Math.min(LIVE_LIMIT_MAX_CENTS, Math.max(0, n(e.LIVE_LIMIT_CENTS, 1))),   // how far above the ask the bot's buy limit may go
       strategy: CANDLE_STRATS[String(e.LIVE_STRATEGY || "").trim()] ? String(e.LIVE_STRATEGY).trim() : "model" };
   }
   async liveState() { return (await this.ctx.storage.get("live")) || { halted: false, orders: [] }; }
@@ -231,13 +232,16 @@ export class Relay extends DurableObject {
     const block = liveGate(st, cfg, Date.now()); if (block) { st.lastSkip = block; await this.ctx.storage.put("live", st); await this.deskLog({ kind: "HOLD", what: `live ${d.side.toUpperCase()} @ ${fmtC(d.price)}`, why: block }); return; }
     const acct = liveAccount(st, cfg);
     let balance = null; try { balance = shardBalance(await this.liveBalance(), quote.shard); } catch (e) { st.lastErr = "balance: " + String(e.message || e).slice(0, 160); st.lastErrAt = Math.floor(Date.now() / 1000); }
-    const count = liveSize(acct.equity, Math.min(acct.available, balance == null ? 0 : balance), d, cfg.maxStake);
+    const lim = liveLimit(d, cfg.limitCents);                 // max price per contract: ask + LIVE_LIMIT_CENTS, never above the model's odds
+    if (lim == null) { st.lastSkip = `no price up to ${cfg.limitCents}¢ above the ask still has a positive edge`; await this.ctx.storage.put("live", st);
+      await this.deskLog({ kind: "HOLD", what: `live ${d.side.toUpperCase()} @ ${fmtC(d.price)}`, why: st.lastSkip }); return; }
+    const count = liveSize(acct.equity, Math.min(acct.available, balance == null ? 0 : balance), { ...d, price: lim }, cfg.maxStake);   // sized at the worst price
     if (count < 1) {
       st.lastSkip = balance == null ? "couldn't read the Kalshi balance"
         : balance < d.price + kalshiFee(d.price) ? `only $${balance.toFixed(2)} on Kalshi's ${shardName(quote.shard)} shard, not enough for one contract` : "stake too small for one contract";
       await this.ctx.storage.put("live", st); await this.deskLog({ kind: "HOLD", what: `live ${d.side.toUpperCase()} @ ${fmtC(d.price)}`, why: st.lastSkip }); return;
     }
-    const id = `walls-${close}-${T}`, body = liveOrderBody(quote.ticker, id, d.side, d.price, count, quote.ranges);
+    const id = `walls-${close}-${T}`, body = liveOrderBody(quote.ticker, id, d.side, lim, count, quote.ranges);
     const o = { id, close, t: T, ticker: quote.ticker, side: d.side, limit: body.limitOurSide, count, q: d.q, edge: d.edge, strategy, at: Math.floor(Date.now() / 1000), status: "sending" };
     delete body.limitOurSide;
     st.orders.push(o); st.orders = st.orders.slice(-500); await this.ctx.storage.put("live", st);   // record before sending: no double orders
@@ -336,7 +340,7 @@ export class Relay extends DurableObject {
     let shard = null;
     if (cfg.hasKey) { try { const b = await this.liveBalance(); balance = b.total; shard = b.shards && b.shards[CRYPTO_SHARD] != null ? b.shards[CRYPTO_SHARD] : null; } catch (e) { balErr = String(e.message || e).slice(0, 160); } }
     return { on: cfg.on, hasKey: cfg.hasKey, halted: !!st.halted, haltReason: st.haltReason || "", gate: liveGate(st, cfg, Date.now()),
-      budget: cfg.budget, maxStake: cfg.maxStake, dailyLoss: cfg.dailyLoss, floor: cfg.floor, horizons: cfg.horizons, strategy: cfg.strategy,
+      budget: cfg.budget, maxStake: cfg.maxStake, dailyLoss: cfg.dailyLoss, floor: cfg.floor, horizons: cfg.horizons, strategy: cfg.strategy, limitCents: cfg.limitCents,
       strategyLabel: cfg.strategy === "model" ? "settle model" : CANDLE_STRATS[cfg.strategy].label, ...acct, balance, shardBalance: shard, shardIndex: CRYPTO_SHARD, balErr,
       lastErr: st.lastErr || "", lastErrAt: st.lastErrAt || 0, lastSkip: st.lastSkip || "", orders: st.orders.slice(-20).reverse() };
   }
@@ -723,7 +727,7 @@ function lastTrade(j) {
   return best;
 }
 let LIVE_RETRY_MS = 1000;
-const RELAY_VERSION = "2026-11-27.warmup";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-01.limit";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -911,6 +915,16 @@ function liveGate(st, cfg, nowMs) {  // reason the bot must not trade right now,
   if (st.orders.filter(o => new Date(o.at * 1000).toISOString().slice(0, 10) === day).length >= cfg.maxOrdersDay) return "daily order limit hit";
   return null;
 }
+// The live bot's buy limit. d.price is the ask + 1c (PAPER_SLIP) the edge was judged at; LIVE_LIMIT_CENTS lets the
+// IOC order reach further above the ask so it still fills if the price ticks up, accepting a worse price. It never
+// goes past the model's own break-even (q = price + fee), so every fill still has a positive edge by the model's odds.
+// An IOC fills at the best prices on offer, so a higher limit only costs more when the book has actually moved.
+const LIVE_LIMIT_MAX_CENTS = 10;
+function liveLimit(d, cents) {
+  const ask = d.price - PAPER_SLIP, want = Math.min(0.99, +(ask + Math.min(LIVE_LIMIT_MAX_CENTS, Math.max(0, cents)) / 100).toFixed(4));
+  for (let p = want; p >= ask - 1e-9; p = +(p - 0.001).toFixed(4)) if (d.q - p - kalshiFee(p) > 0) return +p.toFixed(3);
+  return null;
+}
 function liveSize(equity, available, d, maxStake) {   // whole contracts: min(maxStake, half Kelly) of the pot, never more than is free or on offer
   const cost = d.price + kalshiFee(d.price), stake = Math.min(equity * Math.min(maxStake, d.kelly), available);
   let n = Math.floor(stake / cost); if (d.depth != null) n = Math.min(n, Math.floor(d.depth));
@@ -974,7 +988,7 @@ function liveOrderResult(res, side) { // V2 create-order response -> our order r
   return { orderId: res.order_id || null, filled, status: filled > 0 ? (rem > 0 ? "partly filled" : "filled") : "not filled",
     ...(avgYes != null && filled > 0 ? { avg: +(side === "yes" ? avgYes : 1 - avgYes).toFixed(4) } : {}), ...(fee != null && filled > 0 ? { feeEach: fee } : {}) };
 }
-export { candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
+export { candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
 export async function fetchBook(coin) {
   if (Date.now() >= cbBackoff.until) {
     try {
