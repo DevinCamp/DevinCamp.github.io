@@ -4,7 +4,7 @@ import fs from "fs"; import os from "os"; import path from "path"; import assert
 const src = fs.readFileSync(new URL("../src/index.js", import.meta.url), "utf8").replace(/^import .*$/m, "class DurableObject {}");
 const f = path.join(os.tmpdir(), "relay_mod_live.mjs"); fs.writeFileSync(f, src);
 const M = await import(f);
-const { liveSize, liveGate, liveResult, liveAccount, parseBalance, parseShardBalances, shardBalance, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult, Relay } = M;
+const { liveSize, liveLimit, liveGate, liveResult, liveAccount, parseBalance, parseShardBalances, shardBalance, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult, Relay } = M;
 
 // ---- sizing: min(max stake, half Kelly) of the pot, whole contracts, never more than is free or on offer
 const fee = p => 0.07 * p * (1 - p);
@@ -14,6 +14,16 @@ assert.equal(liveSize(25, 1, d, 0.10), 1, "only $1 free");
 assert.equal(liveSize(25, 25, { ...d, depth: 2 }, 0.10), 2, "only 2 on offer");
 assert.equal(liveSize(25, 25, { ...d, kelly: 0.02 }, 0.10), 0, "tiny edge: stake below one contract");
 assert.equal(liveSize(25, 25, { ...d, price: 0.2, kelly: 0.5 }, 0.20), Math.floor(5 / (0.2 + fee(0.2))), "max stake caps a big Kelly");
+
+// ---- buy limit: ask + LIVE_LIMIT_CENTS, never past the model's break-even
+const dl = { price: 0.58, q: 0.68 };                                  // ask 57c, judged at 58c
+assert.equal(liveLimit(dl, 1), 0.58, "default 1c = today's limit");
+assert.equal(liveLimit(dl, 0), 0.57, "0 = the ask itself");
+assert.equal(liveLimit(dl, 5), 0.62, "5c above the ask");
+const be = liveLimit(dl, 10); assert(be < 0.67 && 0.68 - be - fee(be) > 0 && 0.68 - (be + 0.001) - fee(be + 0.001) <= 0, "10c is cut to the break-even price");
+assert.equal(liveLimit(dl, 50), liveLimit(dl, 10), "never more than 10c above the ask");
+assert.equal(liveLimit({ price: 0.98, q: 0.999 }, 5), 0.99, "never above 99c");
+assert.equal(liveLimit({ price: 0.58, q: 0.57 }, 3), null, "no positive-edge price: no order");
 
 // ---- results and the pot
 const w = liveResult({ side: "yes", out: "up", filled: 4, limit: 0.58 });
@@ -134,6 +144,13 @@ await r.checkpoints("BTC-USD", cl - 300); assert.equal(posts()[0].body.count, "1
 await r.checkpoints("BTC-USD", cl - 300); st = mem.get("live");
 assert.equal(st.orders[0].status, "error"); assert.match(st.lastErr, /400/); assert.equal(liveAccount(st, cfg).openCost, 0);
 await r.checkpoints("BTC-USD", cl - 180); assert.equal(posts().length, 1);
+
+// LIVE_LIMIT_CENTS raises the order's limit; the stake cap is applied at that worse price
+[r, mem] = mk({ ...liveEnv, LIVE_LIMIT_CENTS: "4" }); calls = []; globalThis.fetch = kalshi();
+await r.checkpoints("BTC-USD", cl - 300); st = mem.get("live");
+const lim4 = +posts()[0].body.price; assert(lim4 > 0.58 && lim4 <= 0.61, "limit 4c above the 57c ask, or less if the model's odds cut it");
+assert.equal(st.orders[0].limit, lim4); assert.equal(posts()[0].body.count, String(Math.floor(2.5 / (lim4 + fee(lim4)))), "10% cap holds at the higher price");
+assert.equal((await r.liveReport()).limitCents, 4);
 
 console.log("live tests passed");
 
