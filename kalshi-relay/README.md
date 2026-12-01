@@ -1,8 +1,8 @@
-# Kalshi relay for Live Walls Chart
+# Kalshi relay for High Table
 
 A tiny Cloudflare Worker that holds a **read-only** Kalshi API key, connects to Kalshi's
 CF Benchmarks value feed (the official index Kalshi's crypto markets settle on), and passes
-the values to the Live Walls Chart app. Your Kalshi key stays in Cloudflare secrets.
+the values to the High Table app. Your Kalshi key stays in Cloudflare secrets.
 
 Secrets to add in Cloudflare (Settings → Variables and Secrets, type "Secret"):
 

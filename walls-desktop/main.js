@@ -4,7 +4,7 @@ const path = require("path");
 function createWindow() {
   const win = new BrowserWindow({
     width: 1400, height: 860, minWidth: 700, minHeight: 500,
-    backgroundColor: "#0b0e13", title: "Live Walls Chart",
+    backgroundColor: "#0b0e13", title: "High Table",
     icon: path.join(__dirname, "icon.ico"),
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false },

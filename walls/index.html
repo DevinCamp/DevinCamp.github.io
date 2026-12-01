@@ -12,8 +12,10 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="High Table">
+<meta name="application-name" content="High Table">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Live Candles + Order Book Walls</title>
+<title>High Table</title>
 <style>
   :root {
     --bg: #0a0d12; --panel: #0e1218; --line: #1a2029; --text: #dde2ea; --muted: #7b8493;
@@ -383,6 +385,9 @@
   .dk-logo, .dk-hubc { box-shadow: 0 0 18px rgba(47,229,138,.25); }
   #help { color: #3b4a4c; }
   .dk-logcard .dk-h { text-transform: none; letter-spacing: .04em; }
+  .brand { font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
+  .brand i { font-style: normal; color: var(--muted); margin-left: 2px; }
+  @media (max-width: 700px), (max-height: 500px) { .brand { display: none; } }
   .controls { gap: 8px 12px; }
   .controls label { letter-spacing: .1em; }
   .controls button, .controls select { font-size: 11px; padding: 5px 8px; }
@@ -393,7 +398,7 @@
 <body>
 <header>
   <div>
-    <div style="display:flex;align-items:center;gap:8px"><span id="dot" class="dot"></span><strong id="title">BTC-USD</strong><span id="badge" class="kal badge">ESTIMATE</span></div>
+    <div style="display:flex;align-items:center;gap:8px"><span id="dot" class="dot"></span><span class="brand">High Table <i>//</i></span><strong id="title">BTC-USD</strong><span id="badge" class="kal badge">ESTIMATE</span></div>
     <div id="price" class="price">—</div>
   </div>
   <div class="seg" id="srcSeg" title="Price source">
@@ -473,7 +478,7 @@
     <div class="dk-top">
       <div class="dk-brand">
         <div class="dk-logo" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 24 L11 14 L17 19 L24 8 L30 13"></path></svg></div>
-        <div><h2 class="dk-title">Walls <span>Trading Desk</span></h2><div id="dkSub" class="dk-sub">—</div></div>
+        <div><h2 class="dk-title">High Table <span>Trading Desk</span></h2><div id="dkSub" class="dk-sub">—</div></div>
       </div>
       <div class="dk-pot"><small>BOT POT</small><b id="dkPot">—</b><div id="dkPotSub" class="dk-sub"></div></div>
       <button type="button" id="dkClose" class="dk-close">Chart</button>
@@ -1799,7 +1804,7 @@ function restart() {
   if (S.src === "kalshi") S.candles = S.ix; else S.candles = S.cb;
   S.v.center = null; S.v.off = S.v.offT = 0; S.v.bMax = 0;
   hmReset();
-  $("title").textContent = S.src === "kalshi" ? `${base()} · Kalshi index` : S.product; document.title = `${S.product} · Live Candles + Walls`;
+  $("title").textContent = S.src === "kalshi" ? `${base()} · Kalshi index` : S.product; document.title = `${S.product} · High Table`;
   $("walls").innerHTML = `<span class="hint">Connecting to Coinbase…</span>`;
   OFF.q15.clear(); OFF.val = null; sigLoad(); RES.rows = []; RES.coin = null; setTimeout(() => loadResults(true), 2000); setTimeout(() => { pushSync(); pullRelaySignals(); }, 1500);
   connect(); connectExchanges(); relayConnect(); loadCandles();

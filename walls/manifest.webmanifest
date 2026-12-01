@@ -1,6 +1,6 @@
 {
-  "name": "Live Walls Chart",
-  "short_name": "Walls",
+  "name": "High Table",
+  "short_name": "High Table",
   "description": "Live Coinbase candles with order-book buy and sell walls",
   "start_url": "./",
   "scope": "./",
