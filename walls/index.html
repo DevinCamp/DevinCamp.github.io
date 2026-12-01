@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#0b0e13">
+<meta name="theme-color" content="#07090b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -304,6 +307,87 @@
   }
   @media (hover: none) { #help { display: none; } }
   #help { position: absolute; left: 10px; bottom: 82px; font-size: 11px; color: #4d5666; pointer-events: none; }
+
+  /* =====================================================================
+     TERMINAL THEME: near-black, monospace, boxed panels, neon teal/green/red.
+     Overrides the styles above; layout rules are untouched.
+     ===================================================================== */
+  :root {
+    --bg: #07090b; --panel: #0b0e11; --line: #1b2228; --text: #d8e4e2; --muted: #6f807e;
+    --up: #2fe58a; --down: #ff4d6a; --accent: #35e6d2; --card: #0e1316; --gold: #ffd23f;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --glow-up: 0 0 10px rgba(47,229,138,.45); --glow-down: 0 0 10px rgba(255,77,106,.45); --glow-acc: 0 0 12px rgba(53,230,210,.5);
+  }
+  html, body { font-family: var(--mono); font-size: 12.5px; background: var(--bg); }
+  body { background: radial-gradient(ellipse at 50% -20%, rgba(53,230,210,.06), transparent 60%), var(--bg); }
+  body *:not(svg):not(path) { font-family: inherit; }
+  button, select, input { font-family: var(--mono); }
+  header, #round, #tradeBar, #walls { background: var(--panel); border-color: var(--line); }
+  header { border-bottom: 1px solid var(--line); box-shadow: inset 0 -1px 0 rgba(53,230,210,.06); }
+  #title { color: var(--accent); text-transform: uppercase; letter-spacing: .12em; font-weight: 800; text-shadow: var(--glow-acc); }
+  .price { font-weight: 800; letter-spacing: -.01em; text-shadow: 0 0 14px rgba(216,228,226,.18); }
+  .price.up { text-shadow: var(--glow-up); } .price.down { text-shadow: var(--glow-down); }
+  .stat small, #round .rhead small, #round .rclock small, .controls label, .dk-tile small, .dk-pot small {
+    text-transform: uppercase; letter-spacing: .14em; font-size: 9.5px; font-weight: 500; color: var(--muted); }
+  .kcard { background: var(--card); border: 1px solid var(--line); border-radius: 4px; }
+  .kcard .stat.odds span { color: var(--accent); text-shadow: var(--glow-acc); }
+  #kTarget { color: var(--gold); text-shadow: 0 0 10px rgba(255,210,63,.35); }
+  .badge { border-radius: 2px; letter-spacing: .14em; border: 1px solid var(--line); background: #0f1417; }
+  .badge.official { background: rgba(47,229,138,.12); color: var(--up); border-color: rgba(47,229,138,.5); box-shadow: var(--glow-up); }
+  .dot.live { background: var(--up); box-shadow: 0 0 8px var(--up), 0 0 2px var(--up); animation: livepulse 1.6s ease-in-out infinite; }
+  @keyframes livepulse { 50% { opacity: .45; } }
+  @media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } }
+  select, button { border-radius: 4px; background: var(--card); border: 1px solid var(--line); color: var(--text); }
+  button:hover, select:hover { background: #121a1d; border-color: rgba(53,230,210,.45); }
+  .seg { border-radius: 4px; background: var(--card); border-color: var(--line); }
+  .seg button { border-radius: 3px; text-transform: uppercase; letter-spacing: .08em; font-size: 11px; }
+  .seg button.on { background: rgba(53,230,210,.14); color: var(--accent); box-shadow: inset 0 0 0 1px rgba(53,230,210,.5); }
+  .seg button[data-src="kalshi"].on { background: rgba(255,210,63,.12); color: var(--gold); box-shadow: inset 0 0 0 1px rgba(255,210,63,.5); }
+  .meter { border-radius: 1px; background: rgba(255,77,106,.75); box-shadow: 0 0 8px rgba(53,230,210,.15); }
+  .meter > div { background: var(--up); box-shadow: var(--glow-up); }
+  input[type=range], input[type=checkbox] { accent-color: var(--accent); }
+  #walls { font-size: 11.5px; letter-spacing: .02em; }
+  #walls .sell { text-shadow: 0 0 8px rgba(255,77,106,.35); } #walls .buy { text-shadow: 0 0 8px rgba(47,229,138,.35); }
+  #round { background: var(--bg); }
+  #round .rline, #round .rclock span { font-family: var(--mono); font-weight: 800; }
+  #round .rclock span { color: var(--accent); text-shadow: var(--glow-acc); }
+  #round .rclock.soon span { color: var(--gold); text-shadow: 0 0 12px rgba(255,210,63,.5); }
+  .sq i { border-radius: 1px; } .sq i.u { box-shadow: 0 0 5px rgba(47,229,138,.6); } .sq i.d { box-shadow: 0 0 5px rgba(255,77,106,.6); }
+  .buy { border-radius: 4px; }
+  .buy small { text-transform: uppercase; letter-spacing: .12em; }
+  .buy b { font-weight: 800; }
+  .buy.bup { background: rgba(47,229,138,.08); border-color: rgba(47,229,138,.55); box-shadow: inset 0 0 18px rgba(47,229,138,.08); }
+  .buy.bup b { text-shadow: var(--glow-up); }
+  .buy.bdown { background: rgba(255,77,106,.08); border-color: rgba(255,77,106,.55); box-shadow: inset 0 0 18px rgba(255,77,106,.08); }
+  .buy.bdown b { text-shadow: var(--glow-down); }
+  .deskbtn { background: rgba(47,229,138,.1); border-color: rgba(47,229,138,.55); color: var(--up); text-transform: uppercase; letter-spacing: .1em; }
+  .dlg { background: #0b0f12; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 0 0 1px rgba(53,230,210,.06), 0 20px 60px rgba(0,0,0,.6); }
+  .dlg .primary { background: var(--accent); border-color: var(--accent); color: #031210; font-weight: 800; }
+  .dlg input { background: #070a0c; border-color: var(--line); border-radius: 4px; }
+  .dlg .box { border-color: var(--line); border-radius: 4px; }
+  #resTable th, .cpt th { text-transform: uppercase; letter-spacing: .1em; font-size: 9.5px; }
+  #resTable th { background: #0e1316; }
+  #tip { font-family: var(--mono); }
+  /* Desk: same terminal panels */
+  .dk-card, .dk-pot { border-radius: 4px !important; border-color: var(--line) !important; background: var(--panel) !important; }
+  .dk-tile, .dk-node { border-radius: 3px; background: #0e1316; border: 1px solid var(--line); }
+  .dk-h { text-transform: uppercase; letter-spacing: .14em; font-size: 10.5px; color: var(--accent); }
+  .dk-h > span:first-child::before { content: "■ "; color: var(--accent); text-shadow: var(--glow-acc); }
+  .dk-pot b, .dk-big, .dk-tile b, .dk-hubc b, .dk-line, .dk-title { font-family: var(--mono) !important; font-weight: 800; }
+  .dk-pot b { color: var(--accent); text-shadow: var(--glow-acc); }
+  .dk-spark { border-radius: 3px; background: #070a0c; }
+  .dk-callout { border-radius: 4px; }
+  .dk-tag { border-radius: 2px; letter-spacing: .1em; }
+  .dk-close { border-radius: 4px; text-transform: uppercase; letter-spacing: .1em; }
+  #dkBtn button { border-radius: 4px; text-transform: uppercase; letter-spacing: .12em; }
+  .dk-logo, .dk-hubc { box-shadow: 0 0 18px rgba(47,229,138,.25); }
+  #help { color: #3b4a4c; }
+  .dk-logcard .dk-h { text-transform: none; letter-spacing: .04em; }
+  .controls { gap: 8px 12px; }
+  .controls label { letter-spacing: .1em; }
+  .controls button, .controls select { font-size: 11px; padding: 5px 8px; }
+  .controls input[type=range] { width: 74px; }
+  #desk { background: radial-gradient(ellipse at 50% -10%, rgba(53,230,210,.07), transparent 55%), var(--bg); }
 </style>
 </head>
 <body>
@@ -353,6 +437,7 @@
       </select>
     </label>
     <label>Wall size <input id="sens" type="range" min="2" max="12" step="0.5" value="4"><span id="sensv">4×</span></label>
+    <label><input id="line" type="checkbox" checked> Line chart</label>
     <label><input id="heat" type="checkbox" checked> Heatmap</label>
     <label><input id="showBook" type="checkbox" checked> Order book</label>
     <button id="resBtn" type="button">📊 15-min results…</button>
@@ -448,7 +533,7 @@
 "use strict";
 // ======================= state =======================
 const S = {
-  product: "BTC-USD", tf: 60, sens: 4, heat: true,
+  product: "BTC-USD", tf: 60, sens: 4, heat: true, line: true,
   bids: new Map(), asks: new Map(), bookReady: false, bookDirty: true,
   candles: [], last: null, cb: [], ix: [], cbLast: null, src: "coinbase",
   ws: null, gen: 0, small: false, showBook: true, depthW: 0,
@@ -833,17 +918,17 @@ async function notify(m) {
 function drawSignals(xOfIdx, y, iFirst, iLast, slot) {
   if (!SIG.markers || !SIG.list.length || !S.candles.length) return;
   const C = S.candles, t0 = C[iFirst] && C[iFirst].t, t1 = C[iLast] && C[iLast].t + S.tf;
-  ctx.font = "700 10px -apple-system, sans-serif"; ctx.textAlign = "center";
+  ctx.font = F(700, 10); ctx.textAlign = "center";
   for (const m of SIG.list) {
     if (m.t < t0 || m.t >= t1) continue;
     let i = iLast; while (i > iFirst && C[i].t > m.t) i--;
     const c = C[i], x = xOfIdx(i), up = m.dir === "up";
     const yy = up ? y(c.l) + 10 : y(c.h) - 10, s = Math.max(5, Math.min(8, slot * 0.45));
-    ctx.fillStyle = up ? "#22c38e" : "#f0506e";
+    ctx.fillStyle = up ? TH.up : TH.down;
     ctx.beginPath();
     if (up) { ctx.moveTo(x, yy); ctx.lineTo(x - s, yy + s * 1.5); ctx.lineTo(x + s, yy + s * 1.5); }
     else { ctx.moveTo(x, yy); ctx.lineTo(x - s, yy - s * 1.5); ctx.lineTo(x + s, yy - s * 1.5); }
-    ctx.closePath(); ctx.lineWidth = 2; ctx.strokeStyle = "#0b0e13"; ctx.stroke(); ctx.fill();
+    ctx.closePath(); ctx.lineWidth = 2; ctx.strokeStyle = TH.bg; ctx.stroke(); ctx.fill();
     ctx.textBaseline = up ? "top" : "bottom";
     ctx.fillText(up ? "UP" : "DN", x, up ? yy + s * 1.5 + 2 : yy - s * 1.5 - 2);
   }
@@ -1012,13 +1097,13 @@ function openResults() { $("resDlg").hidden = false; document.body.classList.rem
 function drawResults(xOfIdx, iFirst, iLast) {      // small ▲/▼ result tags at the top of the chart at each window close
   if (S.src !== "kalshi" || !RES.rows.length || RES.coin !== S.product) return;
   const C = S.candles, t0 = C[iFirst] && C[iFirst].t, t1 = C[iLast] && C[iLast].t + S.tf;
-  ctx.font = "700 10px -apple-system, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+  ctx.font = F(700, 10); ctx.textAlign = "center"; ctx.textBaseline = "top";
   for (const r of RES.rows) {
     const tClose = r.close - 1; if (tClose < t0 || tClose >= t1) continue;
     let i = iLast; while (i > iFirst && C[i].t > tClose) i--;
     const x = xOfIdx(i), up = r.outcome === "up";
     ctx.strokeStyle = "rgba(125,134,150,.18)"; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, PAD_T + 16); ctx.lineTo(Math.round(x) + 0.5, H); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = up ? "#22c38e" : "#f0506e"; ctx.fillText(up ? "▲" : "▼", x, PAD_T + 2);
+    ctx.fillStyle = up ? TH.up : TH.down; ctx.fillText(up ? "▲" : "▼", x, PAD_T + 2);
   }
   ctx.textAlign = "left";
 }
@@ -1250,12 +1335,18 @@ function resize() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
+// chart palette (terminal theme)
+const TH = { bg: "#07090b", grid: "#11181c", sep: "#1b2228", axis: "#5f7270", up: "#2fe58a", down: "#ff4d6a", upA: "47,229,138", downA: "255,77,106",
+  upTxt: "#6dffb4", downTxt: "#ff8197", line: "#35e6d2", lineA: "53,230,210", gold: "#ffd23f", goldA: "255,210,63", tagBg: "rgba(7,9,11,.88)",
+  mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' };
+const F = (w, px) => `${w ? w + " " : ""}${px}px ${TH.mono}`;
+
 function frame(dt) {
   const v = S.v;
-  ctx.fillStyle = "#0b0e13"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = TH.bg; ctx.fillRect(0, 0, W, H);
   const chartR = W - AXIS_W - DEPTH_W, chartB = H - VOL_H - TIME_H;
   if (!S.last || !S.calc || chartR < 100) {
-    ctx.fillStyle = "#7d8696"; ctx.font = "14px sans-serif"; ctx.textBaseline = "top";
+    ctx.fillStyle = TH.axis; ctx.font = F("", 13); ctx.textBaseline = "top";
     ctx.fillText(S.bookReady ? "Waiting for price…" : "Connecting to Coinbase live feed…", 20, 30);
     return;
   }
@@ -1283,7 +1374,7 @@ function frame(dt) {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, chartR, chartB); ctx.clip();
 
   // ---- grid
-  ctx.strokeStyle = "#151a22"; ctx.lineWidth = 1;
+  ctx.strokeStyle = TH.grid; ctx.lineWidth = 1;
   const gStep = niceStep((hi - lo) / 8);
   for (let p = Math.ceil(lo / gStep) * gStep; p <= hi; p += gStep) { const yy = Math.round(y(p)) + 0.5; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(chartR, yy); ctx.stroke(); }
 
@@ -1315,16 +1406,36 @@ function frame(dt) {
   ctx.setLineDash([5, 6]); ctx.lineWidth = 1;
   for (const fx of wallsSorted) {
     const yy = Math.round(y(fx.p)) + 0.5, sell = fx.w.side === "sell";
-    ctx.strokeStyle = sell ? `rgba(240,97,123,${0.7 * fx.a})` : `rgba(39,198,143,${0.7 * fx.a})`;
+    ctx.strokeStyle = sell ? `rgba(${TH.downA},${0.7 * fx.a})` : `rgba(${TH.upA},${0.7 * fx.a})`;
     ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(chartR, yy); ctx.stroke();
   }
   ctx.setLineDash([]);
 
-  // ---- candles
+  // ---- price: glowing line with a fading fill (default), or candles
+  if (S.line && iLast >= iFirst) {
+    const pts = [];
+    for (let i = iFirst; i <= iLast; i++) { const c = S.candles[i]; pts.push([xOfIdx(i), y(i === n - 1 ? v.last : c.c)]); }
+    let top = chartB; for (const p of pts) top = Math.min(top, p[1]);
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    ctx.save();
+    ctx.lineTo(pts.at(-1)[0], chartB); ctx.lineTo(pts[0][0], chartB); ctx.closePath();
+    const g = ctx.createLinearGradient(0, Math.max(PAD_T, top), 0, chartB);
+    g.addColorStop(0, `rgba(${TH.lineA},.28)`); g.addColorStop(0.55, `rgba(${TH.lineA},.07)`); g.addColorStop(1, `rgba(${TH.lineA},0)`);
+    ctx.fillStyle = g; ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.strokeStyle = `rgba(${TH.lineA},.25)`; ctx.lineWidth = 6; ctx.stroke();      // soft glow (cheaper than shadowBlur)
+    ctx.strokeStyle = TH.line; ctx.lineWidth = 1.8; ctx.stroke();
+    const lp = pts.at(-1);
+    ctx.fillStyle = `rgba(${TH.lineA},.25)`; ctx.beginPath(); ctx.arc(lp[0], lp[1], 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#c9fff8"; ctx.beginPath(); ctx.arc(lp[0], lp[1], 2.6, 0, Math.PI * 2); ctx.fill();
+  } else
   for (let i = iFirst; i <= iLast; i++) {
     let c = S.candles[i];
     if (i === n - 1) c = { ...c, c: v.last, h: Math.max(c.h, v.last), l: Math.min(c.l, v.last) };
-    const x = xOfIdx(i), up = c.c >= c.o, col = up ? "#27c68f" : "#f0617b";
+    const x = xOfIdx(i), up = c.c >= c.o, col = up ? TH.up : TH.down;
     ctx.globalAlpha = c.hist ? 0.35 : 1;
     ctx.fillStyle = col;
     ctx.fillRect(x - 0.5, y(c.h), 1, Math.max(1, y(c.l) - y(c.h)));
@@ -1337,24 +1448,24 @@ function frame(dt) {
   // ---- Kalshi 15-minute target (avg of the 60 s before the window opened)
   if (S.src === "kalshi" && S.kw && S.kw.target) {
     const ty = Math.round(y(S.kw.target)) + 0.5;
-    ctx.strokeStyle = "rgba(245,196,81,.9)"; ctx.lineWidth = 1.5; ctx.setLineDash([10, 4, 2, 4]);
+    ctx.strokeStyle = `rgba(${TH.goldA},.9)`; ctx.lineWidth = 1.5; ctx.setLineDash([10, 4, 2, 4]);
     ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(chartR, ty); ctx.stroke(); ctx.setLineDash([]);
-    ctx.font = "600 11px -apple-system, sans-serif"; ctx.textBaseline = "middle";
+    ctx.font = F(600, 11); ctx.textBaseline = "middle";
     const txt = `15-MIN TARGET ${fmtP(S.kw.target)}`, tw = ctx.measureText(txt).width;
-    ctx.fillStyle = "rgba(11,14,19,.85)"; ctx.fillRect(chartR - tw - 20, ty - 9, tw + 12, 18);
-    ctx.fillStyle = "#f5c451"; ctx.fillText(txt, chartR - tw - 14, ty);
+    ctx.fillStyle = TH.tagBg; ctx.fillRect(chartR - tw - 20, ty - 9, tw + 12, 18);
+    ctx.fillStyle = TH.gold; ctx.fillText(txt, chartR - tw - 14, ty);
   }
 
   // ---- wall labels
-  ctx.font = "600 11px -apple-system, sans-serif"; ctx.textBaseline = "middle";
+  ctx.font = F(600, 11); ctx.textBaseline = "middle";
   for (const fx of wallsSorted) {
     const yy = y(fx.p), w = fx.w, sell = w.side === "sell";
     const px = fmtP(Math.round(w.p / bStep) * bStep, bStep);
     const txt = S.small ? `${sell ? "SELL" : "BUY"} ${fmtQ(w.q)} @ ${px}` : `${sell ? "SELL" : "BUY"} WALL  ${fmtQ(w.q)} ${base()}  @ ~${px}`;
     const tw = ctx.measureText(txt).width;
     ctx.globalAlpha = fx.a;
-    ctx.fillStyle = "rgba(11,14,19,.85)"; ctx.fillRect(8, yy - 9, tw + 12, 18);
-    ctx.fillStyle = sell ? "#ff7a92" : "#4fe0ad"; ctx.fillText(txt, 14, yy);
+    ctx.fillStyle = TH.tagBg; ctx.fillRect(8, yy - 9, tw + 12, 18);
+    ctx.fillStyle = sell ? TH.downTxt : TH.upTxt; ctx.fillText(txt, 14, yy);
     ctx.globalAlpha = 1;
   }
   ctx.restore();
@@ -1364,10 +1475,10 @@ function frame(dt) {
   ctx.save(); ctx.beginPath(); ctx.rect(0, chartB, chartR, VOL_H + TIME_H); ctx.clip();
   for (let i = iFirst; i <= iLast; i++) {
     const c = S.candles[i], x = xOfIdx(i), h = (c.v / vMax) * (VOL_H - 8);
-    ctx.fillStyle = c.c >= c.o ? "rgba(34,195,142,.45)" : "rgba(240,80,110,.45)";
+    ctx.fillStyle = c.c >= c.o ? `rgba(${TH.upA},.4)` : `rgba(${TH.downA},.4)`;
     ctx.fillRect(x - cw / 2, chartB + VOL_H - h, cw, h);
   }
-  ctx.fillStyle = "#7d8696"; ctx.font = "11px -apple-system, sans-serif"; ctx.textBaseline = "top"; ctx.textAlign = "center";
+  ctx.fillStyle = TH.axis; ctx.font = F("", 10.5); ctx.textBaseline = "top"; ctx.textAlign = "center";
   const every = Math.max(1, Math.ceil((S.tf < 60 ? 110 : 80) / slot));
   for (let i = iLast; i >= iFirst; i--) {
     if ((S.candles[i].t / S.tf) % every) continue;
@@ -1377,11 +1488,11 @@ function frame(dt) {
   ctx.textAlign = "left"; ctx.restore();
 
   // ---- price axis labels
-  ctx.font = "11px -apple-system, sans-serif"; ctx.textBaseline = "middle"; ctx.fillStyle = "#7d8696";
+  ctx.font = F("", 10.5); ctx.textBaseline = "middle"; ctx.fillStyle = TH.axis;
   for (let p = Math.ceil(lo / gStep) * gStep; p <= hi; p += gStep) { const yy = y(p); if (yy > PAD_T && yy < chartB) ctx.fillText(fmtP(p, gStep), chartR + 8, yy); }
 
   // ---- separators
-  ctx.strokeStyle = "#1f2530"; ctx.lineWidth = 1;
+  ctx.strokeStyle = TH.sep; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(chartR + 0.5, 0); ctx.lineTo(chartR + 0.5, H);
   ctx.moveTo(chartR + AXIS_W + 0.5, 0); ctx.lineTo(chartR + AXIS_W + 0.5, H);
   ctx.moveTo(0, chartB + 0.5); ctx.lineTo(chartR, chartB + 0.5); ctx.stroke();
@@ -1404,27 +1515,27 @@ function frame(dt) {
   for (const [k, d] of S.bars) {
     const p = k * bStep; if (p < lo - bStep || p > hi) continue;
     const yy = y(p + bStep), hh = Math.max(1, rowH - (rowH > 3 ? 1 : 0));
-    if (d.b > 0) { ctx.fillStyle = d.tb >= C.thr ? "#22c38e" : "rgba(34,195,142,.5)"; ctx.fillRect(dx, yy, Math.min(dw, d.b / S.v.bMax * dw), hh); }
-    if (d.a > 0) { ctx.fillStyle = d.ta >= C.thr ? "#f0506e" : "rgba(240,80,110,.5)"; ctx.fillRect(dx, yy, Math.min(dw, d.a / S.v.bMax * dw), hh); }
+    if (d.b > 0) { ctx.fillStyle = d.tb >= C.thr ? TH.up : `rgba(${TH.upA},.45)`; ctx.fillRect(dx, yy, Math.min(dw, d.b / S.v.bMax * dw), hh); }
+    if (d.a > 0) { ctx.fillStyle = d.ta >= C.thr ? TH.down : `rgba(${TH.downA},.45)`; ctx.fillRect(dx, yy, Math.min(dw, d.a / S.v.bMax * dw), hh); }
   }
   ctx.restore();
-  ctx.fillStyle = "#7d8696"; ctx.font = "11px -apple-system, sans-serif"; ctx.textBaseline = "top";
+  ctx.fillStyle = TH.axis; ctx.font = F("", 10.5); ctx.textBaseline = "top";
   ctx.fillText(S.small ? `Book · ${fmtP(bStep, bStep)}` : `Order book · ${fmtP(bStep, bStep)} rows`, dx, 2);
   // grab handle on the panel edge
-  ctx.fillStyle = "#2a3240"; ctx.fillRect(chartR + AXIS_W - 1, chartB / 2 - 18, 3, 36);
+  ctx.fillStyle = TH.sep; ctx.fillRect(chartR + AXIS_W - 1, chartB / 2 - 18, 3, 36);
   }
 
   // ---- last price line + tag
   const last = S.candles.at(-1), upTick = last ? v.last >= last.o : true;
-  const ly = y(v.last), colr = upTick ? "#22c38e" : "#f0506e";
+  const ly = y(v.last), colr = S.line ? TH.line : upTick ? TH.up : TH.down;
   ctx.strokeStyle = colr; ctx.setLineDash([2, 3]);
   ctx.beginPath(); ctx.moveTo(0, Math.round(ly) + 0.5); ctx.lineTo(W, Math.round(ly) + 0.5); ctx.stroke(); ctx.setLineDash([]);
   ctx.fillStyle = colr; ctx.fillRect(chartR + 1, ly - 9, AXIS_W - 2, 18);
-  ctx.fillStyle = "#06120d"; ctx.font = "600 11px -apple-system, sans-serif"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "#03110e"; ctx.font = F(700, 11); ctx.textBaseline = "middle";
   ctx.fillText(fmtP(S.last), chartR + 6, ly);
   if (S.src === "kalshi" && S.kw && S.kw.target) {
     const ty = y(S.kw.target);
-    if (Math.abs(ty - ly) > 16) { ctx.fillStyle = "#f5c451"; ctx.fillRect(chartR + 1, ty - 9, AXIS_W - 2, 18); ctx.fillStyle = "#1a1405"; ctx.fillText(fmtP(S.kw.target), chartR + 6, ty); }
+    if (Math.abs(ty - ly) > 16) { ctx.fillStyle = TH.gold; ctx.fillRect(chartR + 1, ty - 9, AXIS_W - 2, 18); ctx.fillStyle = "#1a1405"; ctx.fillText(fmtP(S.kw.target), chartR + 6, ty); }
   }
 
   // ---- crosshair + tooltip
@@ -1435,7 +1546,7 @@ function frame(dt) {
     ctx.beginPath(); ctx.moveTo(0, my + 0.5); ctx.lineTo(W, my + 0.5);
     if (S.mouse.x < chartR) { ctx.moveTo(S.mouse.x + 0.5, 0); ctx.lineTo(S.mouse.x + 0.5, chartB); }
     ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = "#2a3240"; ctx.fillRect(chartR + 1, my - 9, AXIS_W - 2, 18);
+    ctx.fillStyle = "#1d2a2e"; ctx.fillRect(chartR + 1, my - 9, AXIS_W - 2, 18);
     ctx.fillStyle = "#fff"; ctx.fillText(fmtP(mp), chartR + 6, my);
     const kk = Math.floor(mp / bStep), r = C.rows.get(kk) || [0, 0], pLo = kk * bStep;
     tip.innerHTML = `${fmtP(pLo, bStep)} – ${fmtP(pLo + bStep, bStep)}<br>` +
@@ -1803,6 +1914,7 @@ $("tf").onchange = e => { const was = S.tf; S.tf = +e.target.value;
 $("range").onchange = e => { if (e.target.value) S.v.rangeT = +e.target.value; };
 $("sens").oninput = e => { S.sens = +e.target.value; $("sensv").textContent = S.sens + "×"; };
 $("heat").onchange = e => { S.heat = e.target.checked; };
+$("line").onchange = e => { S.line = e.target.checked; };
 
 const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 const touches = new Map();
@@ -1867,7 +1979,7 @@ window.addEventListener("orientationchange", () => setTimeout(resize, 250));
 $("gear").onclick = e => { e.stopPropagation(); document.body.classList.toggle("settings"); };
 cv.addEventListener("pointerdown", () => document.body.classList.remove("settings"));
 $("showBook").onchange = e => { S.showBook = e.target.checked; save(); resize(); };
-function save() { try { localStorage.setItem("walls.prefs", JSON.stringify({ src: S.src, product: S.product, tf: S.tf, sens: S.sens, heat: S.heat, showBook: S.showBook, range: S.v.rangeT })); } catch {} }
+function save() { try { localStorage.setItem("walls.prefs", JSON.stringify({ src: S.src, product: S.product, tf: S.tf, sens: S.sens, heat: S.heat, line: S.line, showBook: S.showBook, range: S.v.rangeT })); } catch {} }
 function loadPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem("walls.prefs") || "{}");
@@ -1876,12 +1988,13 @@ function loadPrefs() {
     if (p.tf) { S.tf = p.tf; $("tf").value = String(p.tf); }
     if (p.sens) { S.sens = p.sens; $("sens").value = p.sens; $("sensv").textContent = p.sens + "×"; }
     if (p.heat === false) { S.heat = false; $("heat").checked = false; }
+    if (p.line === false) { S.line = false; $("line").checked = false; }
     if (p.showBook === false) { S.showBook = false; $("showBook").checked = false; }
     if (p.range) { S.v.rangeT = S.v.range = p.range; $("range").value = [0.0025,0.005,0.01,0.02,0.05].includes(p.range) ? String(p.range) : ""; }
     const dw = +localStorage.getItem("walls.depthW"); if (dw) S.depthW = dw;
   } catch {}
 }
-for (const id of ["product", "tf", "range", "sens", "heat"]) $(id).addEventListener("change", () => setTimeout(save, 0));
+for (const id of ["product", "tf", "range", "sens", "heat", "line"]) $(id).addEventListener("change", () => setTimeout(save, 0));
 
 // ======================= loops =======================
 loadPrefs(); loadRelay(); resize(); if (S.small) S.v.cw = S.v.cwT = 6; restart();
