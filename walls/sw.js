@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly; market data always comes live from Coinbase.
-const CACHE = "walls-v32";
+const CACHE = "walls-v33";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
@@ -12,8 +12,8 @@ self.addEventListener("fetch", e => {
 
 // Push alerts from the user's relay (▲ / ▼ order-book signals)
 self.addEventListener("push", e => {
-  let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { title: "Walls alert", body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || "Walls alert", {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { title: "High Table alert", body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || "High Table alert", {
     body: d.body || "", tag: d.tag || "walls", renotify: true, icon: "icon-192.png", badge: "icon-192.png", data: { url: d.url || "./" } }));
 });
 self.addEventListener("notificationclick", e => {

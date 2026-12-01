@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This repo is Devin's GitHub Pages site. Most active work is the **Live Walls Chart** trading app and its
+This repo is Devin's GitHub Pages site. Most active work is the **High Table** trading app (formerly Live Walls Chart; still served at `/walls/`) and its
 Cloudflare relay. The rest of the site (`index.html`, `portfolio.html`, `studies.html`, `projects/`) is an
 older personal site; leave it alone unless asked.
 
@@ -10,7 +10,7 @@ older personal site; leave it alone unless asked.
 |---|---|---|
 | `walls/` | The app: one self-contained `index.html` (HTML/CSS/JS, canvas chart), `sw.js` (service worker: app-shell cache + push handler), `manifest.webmanifest`, icons | GitHub Pages → https://devincamp.github.io/walls/ (installed on iPhone/Mac as a Home Screen / Dock web app) |
 | `kalshi-relay/` | Cloudflare Worker + Durable Object (`src/index.js`, `wrangler.toml`) | Cloudflare Workers Builds auto-deploys on every push to `master` → https://kalshi-relay.refernocarnage13.workers.dev |
-| `walls-desktop/` | Electron wrapper for the Windows app (`main.js`, `package.json`, `build.sh`) | `./build.sh` → `out/LiveWallsChart-Windows.zip`, sent to the user by hand |
+| `walls-desktop/` | Electron wrapper for the Windows app (`main.js`, `package.json`, `build.sh`) | `./build.sh` → `out/HighTable-Windows.zip`, sent to the user by hand |
 | `tools/walls-test/` | Headless mock test of the app (fake Coinbase data, no network) | dev only |
 | `kalshi-relay/test/` | Offline tests for Kalshi request signing and Web Push encryption | dev only |
 
