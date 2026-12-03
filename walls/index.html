@@ -984,11 +984,13 @@ function liveHtml() {
   else if (L.gate) { state = "Paused: " + L.gate + "."; cls = "down"; }
   else { state = "Running with real money."; cls = "up"; }
   const tf = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const rows = (L.orders || []).slice(0, 10).map(o => {
+  const all = L.orders || [], shown = S.liveAll ? all : all.slice(0, 10), nFix = all.filter(o => o.recounted).length;
+  const rows = shown.map(o => {
     const res = o.status === "error" ? `<span class="down" title="${(o.error || "").replace(/"/g, "&quot;")}">error</span>` : !(o.filled > 0) && o.out == null ? `<span class="hint">${o.status === "sending" ? "sending" : "not filled"}</span>`
       : o.out == null ? "open" : o.filled ? `<span class="${o.won ? "up" : "down"}">${o.won ? "won" : "lost"} ${sgn(o.pnl)}</span>` : `<span class="hint">not filled</span>`;
-    return `<tr><td>${tf.format(new Date(o.at * 1000))}</td><td>${o.side.toUpperCase()} @ ${Math.round((o.avg ?? o.limit) * 100)}¢</td><td>${o.filled ?? 0}/${o.count}</td><td>${res}</td></tr>`;
+    return `<tr><td>${tf.format(new Date(o.at * 1000))}</td><td>${o.side.toUpperCase()} @ ${Math.round((o.avg ?? o.limit) * 100)}¢</td><td>${o.filled ?? 0}/${o.count}${o.recounted ? `<div class="hint" style="font-size:10px" title="This bet's count and P&amp;L once included other buys in the same market. Recounted from the bot's own order.">corrected</div>` : ""}</td><td>${res}</td></tr>`;
   }).join("");
+  const more = all.length > 10 ? `<button type="button" data-live="${S.liveAll ? "less" : "all"}" style="margin:4px 0">${S.liveAll ? "Show the last 10 bets" : `Show all ${all.length} bets`}</button>` : "";
   const btn = L.on && L.hasKey ? (L.halted ? `<button type="button" data-live="resume">Resume live trading</button>` : `<button type="button" data-live="stop" style="border-color:var(--down);color:var(--down)">Stop live trading now</button>`) : "";
   return `<div style="margin-top:10px;padding:10px 12px;border:1px solid ${L.on && L.hasKey && !L.halted ? "var(--down)" : "var(--line)"};border-radius:10px">` +
     `<b style="color:var(--text)">Live trading · BTC · real money</b><div class="${cls}">${state}</div>` +
@@ -998,11 +1000,13 @@ function liveHtml() {
     (L.on && L.hasKey && L.shardBalance != null && L.shardBalance < 2 ? `<div class="down">Only ${usd(L.shardBalance)} is on Kalshi's crypto shard, so the bot can't place bets. Kalshi only moves money between shards automatically for orders placed in its own app. To fund the bot, move money to the Crypto exchange index at kalshi.com/account/exchange-indexes.</div>` : "") +
     (L.lastErr ? `<div class="down" style="font-size:11px">Last error${L.lastErrAt ? " (" + tf.format(new Date(L.lastErrAt * 1000)) + ")" : ""}: ${L.lastErr.replace(/</g, "&lt;")}</div>` : "") +
     (L.balErr ? `<div class="down" style="font-size:11px">Balance: ${L.balErr.replace(/</g, "&lt;")}</div>` : "") +
-    (rows ? `<table class="cpt"><thead><tr><th>Placed</th><th>Bet</th><th>Filled</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>` : "") +
+    (rows ? `<table class="cpt"><thead><tr><th>Placed</th><th>Bet</th><th>Filled</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>` : "") + more +
+    (nFix ? `<div class="hint" style="font-size:11px">${nFix} bet${nFix > 1 ? "s are" : " is"} marked corrected: ${nFix > 1 ? "their" : "its"} contract count and P&amp;L once included other buys in the same market (for example your own Kalshi buys), and were recounted from the bot's own order on Dec 3.</div>` : "") +
     `<div style="font-size:11px">Rules: same signal as paper trading, only ${(L.horizons || [300]).map(t => t / 60 + " min").join(", ")} before the close; at most ${Math.round((L.maxStake || 0.1) * 100)}% of the pot per bet (less on a small edge); one order per window, filled immediately or cancelled, paying at most ${L.limitCents != null ? L.limitCents : 1}¢ above the ask (never past the model's break-even); stops for the day after losing ${Math.round((L.dailyLoss || 0.2) * 100)}% of the budget, and for good if the pot falls below ${usd(L.floor)}. It never uses more than the ${usd(L.budget)} budget plus its own winnings.</div>` +
     (btn ? `<div style="margin-top:8px">${btn}</div>` : "") + `</div>`;
 }
 async function liveCtl(what) {
+  if (what === "all" || what === "less") { S.liveAll = what === "all"; renderResults(); return; }
   if (what === "resume" && !confirm("Resume live trading with real money?")) return;
   try {
     const r = await fetch(`${relayBase()}/live/${what}`, { method: "POST", headers: { authorization: "Bearer " + OFF.code } });
