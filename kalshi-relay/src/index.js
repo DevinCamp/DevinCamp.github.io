@@ -203,7 +203,7 @@ export class Relay extends DurableObject {
       limitCents: Math.min(LIVE_LIMIT_MAX_CENTS, Math.max(0, n(e.LIVE_LIMIT_CENTS, 1))),   // how far above the ask the bot's buy limit may go
       flatStake: Math.max(0, n(e.LIVE_FLAT_STAKE, LIVE_FLAT_STAKE)),   // $ per bet at most; the % cap and half Kelly still apply on top
       targetWin: Math.max(0, n(e.LIVE_TARGET_WIN, LIVE_TARGET_WIN)),   // underdog bets: enough contracts to win this many $ (0 = off)
-      bigMax: Math.min(LIVE_BIG_MAX_HARD, Math.max(0, n(e.LIVE_BIG_MAX, LIVE_BIG_MAX_HARD))),   // ...only if that costs at most this share of the pot
+      bigMax: Math.min(LIVE_BIG_MAX_HARD, Math.max(0, n(e.LIVE_BIG_MAX, LIVE_BIG_MAX))),   // ...only if that costs at most this share of the pot
       strategy: CANDLE_STRATS[String(e.LIVE_STRATEGY || "").trim()] ? String(e.LIVE_STRATEGY).trim() : "model" };
   }
   async liveState() { return (await this.ctx.storage.get("live")) || { halted: false, orders: [] }; }
@@ -755,7 +755,7 @@ function lastTrade(j) {
   return best;
 }
 let LIVE_RETRY_MS = 1000;
-const RELAY_VERSION = "2026-12-03.underdog";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-03.underdog10";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -957,11 +957,11 @@ function liveLimit(d, cents) {
 // most wrong (paper: half Kelly at a 10% cap lost 78% while flat bets were up), so the stake is a small fixed amount, and the
 // % cap and half Kelly can only make it smaller.
 const LIVE_FLAT_STAKE = 1;
-// Underdog bets (Devin's ask, Dec 3): when a win of LIVE_TARGET_WIN ($7) can be bought for at most LIVE_BIG_MAX (20%) of the
-// pot, buy enough contracts for that win. This only happens on cheap contracts (under ~45c at a $28 pot); favorites stay on
+// Underdog bets (Devin's ask, Dec 3): when a win of LIVE_TARGET_WIN ($7) can be bought for at most LIVE_BIG_MAX (10%, hard max
+// 20%) of the pot, buy enough contracts for that win. This only happens on cheap contracts (under ~28c at a $28 pot); favorites stay on
 // the flat stake. It skips the half-Kelly limit, so it is a deliberate loosening of the per-bet cap (see CLAUDE.md).
 // Still limited by the free money and the displayed depth; the edge, price, daily-loss, floor and order guards all apply.
-const LIVE_TARGET_WIN = 7, LIVE_BIG_MAX_HARD = 0.2;
+const LIVE_TARGET_WIN = 7, LIVE_BIG_MAX = 0.10, LIVE_BIG_MAX_HARD = 0.2;   // 10% by default until there are a few hundred live bets (Devin, Dec 3)
 function liveTargetSize(equity, available, d, targetWin, bigMax) {   // whole contracts, or 0 when the target doesn't fit the cap
   if (!(targetWin > 0) || !(bigMax > 0)) return 0;
   const cost = d.price + kalshiFee(d.price), per = 1 - cost; if (!(per > 0)) return 0;

@@ -12,7 +12,7 @@
 #   LIVE_LIMIT_CENTS: how far above the ask the bot's buy limit may go (default 1, max 3); never past the model's break-even
 #   LIVE_FLAT_STAKE: dollars per bet at most (default 1); the % cap and half Kelly can only make it smaller
 #   LIVE_TARGET_WIN: underdog bets buy enough to win this many dollars (default 7, 0 = off), only when that costs
-#     at most LIVE_BIG_MAX of the pot (default 0.20, never above 0.20). Skips half Kelly.
+#     at most LIVE_BIG_MAX of the pot (default 0.10, never above 0.20). Skips half Kelly.
 #   LIVE_STRATEGY: unset = the settle model; or a candle strategy: momentum | engulfing | hammer | breakout | fade
 # Buying from the app (BUY UP / BUY DOWN, uses the same trading key): on unless MANUAL_TRADING="off".
 #   MANUAL_MAX_SPEND (10 $ per tap, never above 50), MANUAL_DAILY_MAX (50 $ a day). Fills never above the price shown + 2c.
