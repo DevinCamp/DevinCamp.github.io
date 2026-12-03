@@ -256,16 +256,35 @@ export class Relay extends DurableObject {
     else await this.deskLog({ kind: "MISS", what: "live " + what, why: "not filled: price moved past the limit · nothing spent" });
   }
   async liveSettle() { return this.settleOrders("live"); }
+  async applyFills(o) {                // this order's own fills (by order id): contracts, average price, Kalshi's fee
+    try {
+      const q = `ticker=${encodeURIComponent(o.ticker)}` + (o.orderId ? `&order_id=${encodeURIComponent(o.orderId)}` : "");
+      const f = parseFills(await this.kalshiTrade("GET", `/trade-api/v2/portfolio/fills?${q}`), o.side, o.orderId);
+      if (f && f.count <= (o.count || Infinity) + 1e-9) { o.filled = f.count; o.avg = f.avg; if (f.fee != null) o.feeTotal = f.fee; else delete o.feeTotal; return true; }
+      if (f) o.fillErr = `fills (${f.count}) exceed the order (${o.count}); kept the order's own fill`;
+    } catch (e) { o.fillErr = String(e.message || e).slice(0, 120); return null; }
+    return false;
+  }
+  async recountFills(o) {              // fix a settled order whose fill count is larger than what it ordered
+    const r = await this.applyFills(o); if (r === null) return;   // Kalshi unreachable: try again next tick
+    if (!r) { o.filled = o.count; delete o.feeTotal; if (o.avg == null || o.avg > o.limit) o.avg = o.limit; }
+    Object.assign(o, liveResult(o)); o.recounted = true;
+  }
   async settleOrders(key) {            // settle "live" (bot) or "manual" (app) orders from Kalshi's results and our fills
     const st = (await this.ctx.storage.get(key)) || { orders: [] }, now = Date.now() / 1000;
-    const due = st.orders.filter(o => o.out == null && o.status !== "error" && o.close < now - 20); if (!due.length) return;
+    // Repair: orders settled before fills were matched by order id may hold other fills in the same market (e.g. your own
+    // Kalshi-app buys), which inflated their count and P&L. Recount them from this order's own fills.
+    let fixed = false;
+    for (const o of st.orders) if (o.out != null && o.count && o.filled > o.count) { await this.recountFills(o); fixed = true; }
+    const due = st.orders.filter(o => o.out == null && o.status !== "error" && o.close < now - 20);
+    if (!due.length) { if (fixed) await this.ctx.storage.put(key, st); return; }
     const bySeries = new Map();
     for (const o of due) {
       const series = SERIES[o.coin || "BTC-USD"]; if (!series) continue;
       if (!bySeries.has(series)) { const done = new Map(); for (const m of await this.settled(series, 100)) { const res = String(m.result || "").toLowerCase(); if (res === "yes" || res === "no") done.set(Math.round(Date.parse(m.close_time) / 1000), res === "yes" ? "up" : "down"); } bySeries.set(series, done); }
       const done = bySeries.get(series);
       if (!done.has(o.close)) continue;
-      try { const f = parseFills(await this.kalshiTrade("GET", `/trade-api/v2/portfolio/fills?ticker=${encodeURIComponent(o.ticker)}`), o.side); if (f) { o.filled = f.count; o.avg = f.avg; if (f.fee != null) o.feeTotal = f.fee; } } catch (e) { o.fillErr = String(e.message || e).slice(0, 120); }
+      await this.applyFills(o);
       o.out = done.get(o.close); Object.assign(o, liveResult(o));
       if (o.filled > 0) await this.deskLog({ kind: "SETTLE", what: `${key === "manual" ? "app " : ""}${o.side.toUpperCase()} ×${o.filled} · closed ${o.out.toUpperCase()}`,
         why: `${o.won ? "won" : "lost"} · Kalshi fee $${(o.fee || 0).toFixed(2)}`, pnl: o.pnl });
@@ -727,7 +746,7 @@ function lastTrade(j) {
   return best;
 }
 let LIVE_RETRY_MS = 1000;
-const RELAY_VERSION = "2026-12-01.limit";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-03.fills";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -954,9 +973,10 @@ function parseFilled(od, count) {
   if (rem != null) return Math.max(0, init - rem);
   return String(od.status || "") === "executed" ? count : 0;
 }
-function parseFills(j, side) {       // fills that put us long `side` ("yes"/"no") in one market: contracts, average price, fees
-  let n = 0, cost = 0, fee = 0, anyFee = false;
+function parseFills(j, side, orderId) { // fills that put us long `side` ("yes"/"no") in one market: contracts, average price, fees
+  let n = 0, cost = 0, fee = 0, anyFee = false;   // with orderId, only that order's fills (not your own buys in the same market)
   for (const f of (j.fills || [])) {
+    if (orderId && f.order_id && f.order_id !== orderId) continue;
     let dir = f.outcome_side || (f.book_side ? (f.book_side === "bid" ? "yes" : "no") : null);
     if (!dir && f.side) dir = String(f.action || "buy") === "buy" ? f.side : (f.side === "yes" ? "no" : "yes");     // legacy fields
     if (dir !== side) continue;

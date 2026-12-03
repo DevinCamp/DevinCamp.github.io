@@ -72,6 +72,10 @@ assert.deepEqual(liveOrderResult({ order_id: "o9", fill_count: "3.00", remaining
 assert.deepEqual(liveOrderResult({ order_id: "o8", fill_count: "0.00", remaining_count: "0.00" }, "yes"), { orderId: "o8", filled: 0, status: "not filled" });
 assert.equal(liveResult({ side: "no", out: "down", filled: 3, limit: 0.46, avg: 0.46, feeEach: 0.0174 }).pnl, +(3 * 0.54 - 3 * 0.0174).toFixed(2), "uses Kalshi's actual fee");
 assert.equal(parseFills({ fills: [] }, "yes"), null);
+// only this order's fills: your own buys in the same market (other order ids) don't count
+assert.deepEqual(parseFills({ fills: [
+  { order_id: "bot", outcome_side: "yes", count_fp: "3.00", yes_price_dollars: "0.8000", fee_cost: "0.0500" },
+  { order_id: "me", outcome_side: "yes", count_fp: "24.44", yes_price_dollars: "0.8000", fee_cost: "0.3000" }] }, "yes", "bot"), { count: 3, avg: 0.8, fee: 0.05 });
 
 // ---- full flow with a mocked Kalshi
 const pem = k => k.export({ type: "pkcs8", format: "pem" });
@@ -88,7 +92,8 @@ const kalshi = (over = {}) => async (url, opt = {}) => {
   if (u.includes("/portfolio/events/orders") && method === "POST") return over.order || J({ order_id: "o1", client_order_id: "x", fill_count: "4.00", remaining_count: "0.00", average_fill_price: "0.5800", average_fee_paid: "0.0171", ts_ms: 1 }, 201);
   if (u.includes("/portfolio/orders") && method === "POST") return J({ error: { code: "deprecated_v1_order_endpoint" } }, 410);
   if (u.includes("/portfolio/balance")) return J(over.balanceJson || { balance: over.balance ?? 5000 });
-  if (u.includes("/portfolio/fills")) return J({ fills: [{ outcome_side: "yes", book_side: "bid", count_fp: "4.00", yes_price_dollars: "0.5800", no_price_dollars: "0.4200", fee_cost: "0.0700" }], cursor: "" });
+  if (u.includes("/portfolio/fills")) return J({ fills: [{ order_id: "o1", outcome_side: "yes", book_side: "bid", count_fp: "4.00", yes_price_dollars: "0.5800", no_price_dollars: "0.4200", fee_cost: "0.0700" },
+    ...(over.otherFills || [])], cursor: "" });
   if (u.includes("/orderbook")) return J({ orderbook: { yes: [[55, 60]], no: [[43, 80]] } });
   if (u.includes("status=settled")) return J({ markets: [{ close_time: new Date((over.settledClose || cl) * 1000).toISOString(), result: over.result || "yes" }] });
   return J({ markets: [{ ticker: "KXBTC15M-T", exchange_index: 2, close_time: new Date(cl * 1000).toISOString(), yes_bid_dollars: "0.5500", yes_ask_dollars: "0.5700" }] });
@@ -117,6 +122,18 @@ st = mem.get("live"); st.orders[0].close = past; mem.set("live", st); globalThis
 const rep = await r.liveReport();
 assert.equal(rep.orders[0].out, "up"); assert.equal(rep.orders[0].won, true); assert.equal(rep.orders[0].avg, 0.58);
 assert(rep.realized > 1.5 && rep.realized < 1.7); assert.equal(rep.balance, 50); assert.equal(rep.on, true);
+
+// someone else's fills in the same market (your own Kalshi-app buy) don't inflate the bot's count or P&L
+st = mem.get("live"); Object.assign(st.orders[0], { out: null }); mem.set("live", st);
+const mine = [{ order_id: "other", outcome_side: "yes", count_fp: "23.44", yes_price_dollars: "0.8000", fee_cost: "0.3000" }];
+globalThis.fetch = kalshi({ settledClose: past, otherFills: mine });
+let rep2 = await r.liveReport();
+assert.equal(rep2.orders[0].filled, 4); assert(rep2.orders[0].pnl > 1.5 && rep2.orders[0].pnl < 1.7);
+assert(calls.some(c => c.u.includes("order_id=o1")), "asks Kalshi for this order's fills");
+// repair: an order settled earlier with a bad count is recounted from its own fills
+st = mem.get("live"); Object.assign(st.orders[0], { filled: 27.44, avg: 0.8, feeTotal: 0.3, pnl: 5.21 }); mem.set("live", st);
+rep2 = await r.liveReport();
+assert.equal(rep2.orders[0].filled, 4); assert.equal(rep2.orders[0].avg, 0.58); assert(rep2.orders[0].pnl > 1.5 && rep2.orders[0].pnl < 1.7); assert(rep2.realized < 1.7);
 
 // off by default: no orders, no trading-key calls
 [r, mem] = mk({ ...liveEnv, LIVE_TRADING: undefined }); calls = []; globalThis.fetch = kalshi();
