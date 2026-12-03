@@ -46,6 +46,41 @@ One Durable Object ("main"):
 - Local dev: `npx wrangler dev` with a `.dev.vars` file (never commit it). Kalshi's API and Coinbase can't be reached from some sandboxes; tests in `kalshi-relay/test/` run offline.
 - After a deploy, the old Durable Object instance can keep serving for a minute or two.
 
+## Real-money guardrails (do not loosen)
+
+These rules protect real money. An agent must **never loosen, remove or bypass** any of them unless Devin asks for that specific change in so many words. "Fix the bot", "make it trade more" or "it keeps skipping" is not such a request. If a task seems to need a looser guard, stop and ask. Tightening a guard is fine.
+
+Before you change `kalshi-relay/src/index.js`, check the diff against this list. If the change touches any line below, say so in the PR description.
+
+| Guard | Where | Value |
+|---|---|---|
+| Live trading off by default | `liveConfig` | needs Secret `LIVE_TRADING=on` **and** `KALSHI_TRADE_KEY_ID`/`KALSHI_TRADE_PRIVATE_KEY` |
+| Feed key is read-only | `kalshiTrade` | orders are signed only with the trading key, never `KALSHI_KEY_ID` |
+| Pot | `LIVE_BUDGET` | default $25 |
+| Per-bet cap | `LIVE_MAX_STAKE` | default 10% of the pot, hard max 20% (`Math.min(0.2, …)`), and half Kelly (`liveSize`) |
+| Daily loss stop | `LIVE_DAILY_LOSS`, `liveGate` | 20% of the budget |
+| Floor | `LIVE_FLOOR`, `liveGate` | stop when the pot is under $10 |
+| Daily order cap | `LIVE_MAX_ORDERS_DAY` | 30 |
+| One order per window | `liveMaybeTrade` | `st.orders.some(o => o.close === close)` |
+| Price limit | `liveLimit`, `LIVE_LIMIT_MAX_CENTS` | ask + `LIVE_LIMIT_CENTS` (default 1¢, hard max 10¢), never above the model's break-even |
+| Order type | `liveOrderBody` | IOC limit orders only, no resting or market orders |
+| Edge needed | `PAPER_MIN_EDGE` | 3 pts after fees |
+| Data quality | `histGap`, `PAPER_MAX_QUOTE_MS`, `PAPER_MAX_INDEX_AGE` | skip on a >10 s hole in the index, a stale quote or a stale index |
+| Checkpoints | `LIVE_HORIZONS` | 5-min checkpoint only (`300`) by default |
+| Stop button | `/live/stop`, `st.halted` | a halt holds until `/live/resume`; nothing may clear it automatically |
+| App buys per tap | `MANUAL_MAX_SPEND` | $10 default, hard max $50 |
+| App buys per day | `MANUAL_DAILY_MAX` | $50 |
+| App buy price guard | `MANUAL_SLIP` | at most the shown price + 2¢ |
+| App buy cutoff | `MANUAL_MIN_LEFT_S` | no buys with 10 s or less left |
+| Shard balance check | `shardBalance` | size from the crypto shard; never move money between shards (the key has no transfer permission) |
+| Record before sending | `manualTrade`, `liveMaybeTrade` | each order is saved to DO storage before it is sent to Kalshi |
+
+Also:
+- Don't change the defaults, hard maxes or Secrets above, and don't turn live trading on or off, unless asked. Don't add a new way to place orders (a new route, strategy or coin) without asking.
+- A new live strategy goes through paper trading (`cpaper:<name>`) and the luck check first.
+- Keep the guard tests passing: `node kalshi-relay/test/live.test.mjs`, `manual.test.mjs`, `paper.test.mjs`, `settle.test.mjs`. Never weaken or delete a test to make a change pass. When you change trading math, add a test that fails without the change.
+- If you find a guard that doesn't work as described here, report it instead of quietly changing behavior around it.
+
 ## Gotchas learned the hard way
 
 - Browsers can't send Kalshi's auth headers on a WebSocket, and Kalshi's REST API is CORS-blocked for browsers. Anything Kalshi-related goes through the relay.
