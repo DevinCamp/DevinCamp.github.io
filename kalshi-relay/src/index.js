@@ -120,17 +120,20 @@ export class Relay extends DurableObject {
     const book = !!(ps && ps.ema != null && ps.at && now - ps.at < 60);
     const sm = settleModel(this.hist.get(IDX_OF[coin]) || [], close, now, book ? (ps.ema - 0.5) * 2 : 0);
     if (!sm) return;
+    // The order book is what trades actually happen at; the market list's price can lag it by several points, so the
+    // accuracy table judges the model against the book mid (ob). yes (list price) is kept for comparison.
     let q = null; try { q = await this.kalshiYes(coin, close); } catch {}
-    const yes = q ? q.yes : null;
+    let bq = null, bookErr = ""; try { bq = await this.kalshiBook(coin, close); } catch (e) { bookErr = String(e.message || e); }   // last, so trades use the freshest quote
+    const yes = q ? q.yes : null, ob = bq && bq.bid != null && bq.ask != null ? bq.yes : null;
     const k = "cp:" + coin, hist = (await this.ctx.storage.get(k)) || [];
-    hist.push({ close, t: T, p: +sm.p.toFixed(3), pc: +sm.pc.toFixed(3), yes, book });
+    hist.push({ close, t: T, p: +sm.p.toFixed(3), pc: +sm.pc.toFixed(3), yes, ob, book });
     await this.ctx.storage.put(k, hist.filter(x => x.close > now - 7 * 86400).slice(-1600));
-    if (coin === "BTC-USD") await this.paperCheckpoint(close, T, sm, q, now);
+    if (coin === "BTC-USD") await this.paperCheckpoint(close, T, sm, q, now, { bq, err: bookErr });
   }
   // Paper bets use Kalshi's live order book for this market (not the market list, which can lag), and only when
   // both the quote and the index are fresh and the relay has been up long enough to have clean history.
-  async paperCheckpoint(close, T, sm, listQ, nowS = Date.now() / 1000) {
-    const bq = await this.paperCheckpointInner(close, T, sm, listQ, nowS);
+  async paperCheckpoint(close, T, sm, listQ, nowS = Date.now() / 1000, pre = null) {
+    const bq = await this.paperCheckpointInner(close, T, sm, listQ, nowS, pre);
     if (bq && bq.ticker) { try { await this.tradeCheck(bq, listQ); } catch (e) { const st = await this.ctx.storage.get("paperstat3"); if (st) { st.tradeErr = String(e.message || e).slice(0, 120); await this.ctx.storage.put("paperstat3", st); } } }
   }
   // Which quote matches real trading? Compare both against Kalshi's most recent trade (public trades feed).
@@ -150,11 +153,11 @@ export class Relay extends DurableObject {
     delete st.tradeErr;
     await this.ctx.storage.put("paperstat3", st);
   }
-  async paperCheckpointInner(close, T, sm, listQ, nowS = Date.now() / 1000) {
+  async paperCheckpointInner(close, T, sm, listQ, nowS = Date.now() / 1000, pre = null) {   // pre = the book already fetched for this checkpoint
     const st = (await this.ctx.storage.get("paperstat3")) || { cps: 0, book: 0, bookFail: 0, stale: 0, warmup: 0, sized: 0, diffN: 0, diffSum: 0, diff5: 0 };
     st.cps++; st.at = Math.floor(Date.now() / 1000);
     let bq = null, err = "";
-    try { bq = await this.kalshiBook("BTC-USD", close); } catch (e) { err = String(e.message || e); }
+    if (pre) { bq = pre.bq; err = pre.err || ""; } else { try { bq = await this.kalshiBook("BTC-USD", close); } catch (e) { err = String(e.message || e); } }
     if (bq && (bq.bid == null || bq.ask == null)) {        // one side of the book is empty: the round is as good as decided, nothing to buy
       st.oneSided = (st.oneSided || 0) + 1; await this.ctx.storage.put("paperstat3", st);
       await this.deskLog({ kind: "SKIP", what: `${T / 60}-min check`, why: `market one-sided (${bq.bid == null ? "no bids" : "no offers"} at ${fmtC(bq.yes)}): round already decided` }); return null; }
@@ -198,6 +201,7 @@ export class Relay extends DurableObject {
       floor: n(e.LIVE_FLOOR, 10), maxOrdersDay: n(e.LIVE_MAX_ORDERS_DAY, 30),
       horizons: String(e.LIVE_HORIZONS || "300").split(",").map(x => +x.trim()).filter(Boolean),
       limitCents: Math.min(LIVE_LIMIT_MAX_CENTS, Math.max(0, n(e.LIVE_LIMIT_CENTS, 1))),   // how far above the ask the bot's buy limit may go
+      flatStake: Math.max(0, n(e.LIVE_FLAT_STAKE, LIVE_FLAT_STAKE)),   // $ per bet at most; the % cap and half Kelly still apply on top
       strategy: CANDLE_STRATS[String(e.LIVE_STRATEGY || "").trim()] ? String(e.LIVE_STRATEGY).trim() : "model" };
   }
   async liveState() { return (await this.ctx.storage.get("live")) || { halted: false, orders: [] }; }
@@ -235,7 +239,7 @@ export class Relay extends DurableObject {
     const lim = liveLimit(d, cfg.limitCents);                 // max price per contract: ask + LIVE_LIMIT_CENTS, never above the model's odds
     if (lim == null) { st.lastSkip = `no price up to ${cfg.limitCents}¢ above the ask still has a positive edge`; await this.ctx.storage.put("live", st);
       await this.deskLog({ kind: "HOLD", what: `live ${d.side.toUpperCase()} @ ${fmtC(d.price)}`, why: st.lastSkip }); return; }
-    const count = liveSize(acct.equity, Math.min(acct.available, balance == null ? 0 : balance), { ...d, price: lim }, cfg.maxStake);   // sized at the worst price
+    const count = liveSize(acct.equity, Math.min(acct.available, balance == null ? 0 : balance), { ...d, price: lim }, cfg.maxStake, cfg.flatStake);   // sized at the worst price
     if (count < 1) {
       st.lastSkip = balance == null ? "couldn't read the Kalshi balance"
         : balance < d.price + kalshiFee(d.price) ? `only $${balance.toFixed(2)} on Kalshi's ${shardName(quote.shard)} shard, not enough for one contract` : "stake too small for one contract";
@@ -359,7 +363,7 @@ export class Relay extends DurableObject {
     let shard = null;
     if (cfg.hasKey) { try { const b = await this.liveBalance(); balance = b.total; shard = b.shards && b.shards[CRYPTO_SHARD] != null ? b.shards[CRYPTO_SHARD] : null; } catch (e) { balErr = String(e.message || e).slice(0, 160); } }
     return { on: cfg.on, hasKey: cfg.hasKey, halted: !!st.halted, haltReason: st.haltReason || "", gate: liveGate(st, cfg, Date.now()),
-      budget: cfg.budget, maxStake: cfg.maxStake, dailyLoss: cfg.dailyLoss, floor: cfg.floor, horizons: cfg.horizons, strategy: cfg.strategy, limitCents: cfg.limitCents,
+      budget: cfg.budget, maxStake: cfg.maxStake, dailyLoss: cfg.dailyLoss, floor: cfg.floor, horizons: cfg.horizons, strategy: cfg.strategy, limitCents: cfg.limitCents, flatStake: cfg.flatStake,
       strategyLabel: cfg.strategy === "model" ? "settle model" : CANDLE_STRATS[cfg.strategy].label, ...acct, balance, shardBalance: shard, shardIndex: CRYPTO_SHARD, balErr,
       lastErr: st.lastErr || "", lastErrAt: st.lastErrAt || 0, lastSkip: st.lastSkip || "", orders: st.orders.slice(-300).reverse() };
   }
@@ -500,7 +504,7 @@ export class Relay extends DurableObject {
       c = { at: now, markets: j.markets || [] }; this.resCache.set(series, c);
     }
     const preds = new Map(((await this.ctx.storage.get("pred:" + coin)) || []).map(p => [p.close, p]));
-    const cps = new Map(); for (const x of ((await this.ctx.storage.get("cp:" + coin)) || [])) { if (!cps.has(x.close)) cps.set(x.close, []); cps.get(x.close).push({ t: x.t, p: x.p, pc: x.pc, yes: x.yes }); }
+    const cps = new Map(); for (const x of ((await this.ctx.storage.get("cp:" + coin)) || [])) { if (!cps.has(x.close)) cps.set(x.close, []); cps.get(x.close).push({ t: x.t, p: x.p, pc: x.pc, yes: x.yes, ob: x.ob }); }
     const rows = c.markets.map(m => {
       const close = Math.round(Date.parse(m.close_time) / 1000);
       const target = num(m.floor_strike), final = num(m.expiration_value);
@@ -746,7 +750,7 @@ function lastTrade(j) {
   return best;
 }
 let LIVE_RETRY_MS = 1000;
-const RELAY_VERSION = "2026-12-03.allbets";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-03.flatstake";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -938,14 +942,18 @@ function liveGate(st, cfg, nowMs) {  // reason the bot must not trade right now,
 // IOC order reach further above the ask so it still fills if the price ticks up, accepting a worse price. It never
 // goes past the model's own break-even (q = price + fee), so every fill still has a positive edge by the model's odds.
 // An IOC fills at the best prices on offer, so a higher limit only costs more when the book has actually moved.
-const LIVE_LIMIT_MAX_CENTS = 10;
+const LIVE_LIMIT_MAX_CENTS = 3;      // was 10: the average edge is ~5 pts, so paying up to 10c over the ask could give it all back
 function liveLimit(d, cents) {
   const ask = d.price - PAPER_SLIP, want = Math.min(0.99, +(ask + Math.min(LIVE_LIMIT_MAX_CENTS, Math.max(0, cents)) / 100).toFixed(4));
   for (let p = want; p >= ask - 1e-9; p = +(p - 0.001).toFixed(4)) if (d.q - p - kalshiFee(p) > 0) return +p.toFixed(3);
   return null;
 }
-function liveSize(equity, available, d, maxStake) {   // whole contracts: min(maxStake, half Kelly) of the pot, never more than is free or on offer
-  const cost = d.price + kalshiFee(d.price), stake = Math.min(equity * Math.min(maxStake, d.kelly), available);
+// Stake per bet in dollars: at most LIVE_FLAT_STAKE. Sizing from the model's edge made big bets exactly where the model was
+// most wrong (paper: half Kelly at a 10% cap lost 78% while flat bets were up), so the stake is a small fixed amount, and the
+// % cap and half Kelly can only make it smaller.
+const LIVE_FLAT_STAKE = 1;
+function liveSize(equity, available, d, maxStake, flatStake = Infinity) {   // whole contracts: min(flat $, maxStake, half Kelly of the pot), never more than is free or on offer
+  const cost = d.price + kalshiFee(d.price), stake = Math.min(flatStake, equity * Math.min(maxStake, d.kelly), available);
   let n = Math.floor(stake / cost); if (d.depth != null) n = Math.min(n, Math.floor(d.depth));
   return Math.max(0, n);
 }

@@ -11,7 +11,7 @@ const e = paperEdge(0.5, 0.49, 0.51); assert(e && e.edge < 0.03, JSON.stringify(
 assert.equal(paperEdge(0.8, null, 0.5), null);
 
 const pem = k => k.export({ type: "pkcs8", format: "pem" });
-const env = { LIVE_TRADING: "on", KALSHI_TRADE_KEY_ID: "t", KALSHI_TRADE_PRIVATE_KEY: pem(crypto.generateKeyPairSync("ed25519").privateKey), RELAY_CODE: "code123" };
+const env = { LIVE_FLAT_STAKE: "10", LIVE_TRADING: "on", KALSHI_TRADE_KEY_ID: "t", KALSHI_TRADE_PRIVATE_KEY: pem(crypto.generateKeyPairSync("ed25519").privateKey), RELAY_CODE: "code123" };
 const cl = Math.ceil(Date.now() / 1000 / 900) * 900 + 900;
 const series = level => { const pts = []; for (let t = cl - 900 - 200; t <= cl - 60; t++) pts.push([t, (t < cl - 900 ? 100000 : level) + Math.sin(t)]); return pts; };
 const mk = (e2, level) => { const mem = new Map(), r = Object.create(Relay.prototype); r.env = e2; r.bootAt = Date.now() - 3600e3; r.hist = new Map([["BRTI", series(level)]]);

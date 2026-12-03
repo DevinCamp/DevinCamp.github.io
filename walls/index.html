@@ -958,18 +958,22 @@ async function loadResults(force) {
   } catch (err) { RES.err = /404|Not Found/.test(err.message) ? "Your relay needs the latest update (it updates automatically from GitHub)." : "Couldn't load results: " + err.message; }
   renderResults();
 }
-// accuracy by time before the close: model, model + book lean, and Kalshi's own Yes price (lower error = better)
+// accuracy by time before the close: model, model + book lean, and Kalshi's own Yes price (lower error = better).
+// Kalshi's price is the order-book mid (ob) where the relay recorded it: the market list's price (yes) lags real trades by
+// several points, which made the model look better than the market. Older rounds without ob are left out of the Kalshi columns.
 function cpTable() {
   const rows = [[300, "5 min"], [180, "3 min"], [120, "2 min"], [60, "1 min"]].map(([t, lbl]) => {
     const g = RES.rows.map(r => ({ up: r.outcome === "up", c: (r.cps || []).find(x => x.t === t) })).filter(x => x.c && x.c.p != null);
     if (!g.length) return null;
     const acc = f => { const h = g.filter(x => f(x.c) != null); return h.length ? `${Math.round(h.filter(x => (f(x.c) >= 0.5) === x.up).length / h.length * 100)}%` : "–"; };
     const brier = f => { const h = g.filter(x => f(x.c) != null); return h.length ? (h.reduce((s, x) => s + (f(x.c) - (x.up ? 1 : 0)) ** 2, 0) / h.length).toFixed(3) : "–"; };
-    return `<tr><td>${lbl}</td><td>${g.length}</td><td>${acc(c => c.p)}</td><td>${acc(c => c.pc)}</td><td>${acc(c => c.yes)}</td><td>${brier(c => c.pc)}</td><td>${brier(c => c.yes)}</td></tr>`;
+    const both = g.filter(x => x.c.ob != null && x.c.pc != null);   // head to head: only rounds where both were recorded
+    const same = f => both.length ? (both.reduce((s, x) => s + (f(x.c) - (x.up ? 1 : 0)) ** 2, 0) / both.length).toFixed(3) + ` <span class="hint">(${both.length})</span>` : "–";
+    return `<tr><td>${lbl}</td><td>${g.length}</td><td>${acc(c => c.p)}</td><td>${acc(c => c.pc)}</td><td>${acc(c => c.ob)}</td><td>${brier(c => c.pc)}</td><td>${brier(c => c.ob)}</td><td>${same(c => c.pc)}</td><td>${same(c => c.ob)}</td></tr>`;
   }).filter(Boolean);
   if (!rows.length) return "";
-  return `<table class="cpt"><thead><tr><th>Before close</th><th>Windows</th><th>Model</th><th>+ book</th><th>Kalshi price</th><th>Error: + book</th><th>Error: Kalshi</th></tr></thead><tbody>${rows.join("")}</tbody></table>` +
-    `<div class="hint" style="font-size:11px">Accuracy = how often each read picked the winning side. Error = average squared miss (lower is better, 0.25 = coin flip). If the model's error isn't below Kalshi's, it has no edge over the market.</div>`;
+  return `<table class="cpt"><thead><tr><th>Before close</th><th>Windows</th><th>Model</th><th>+ book</th><th>Kalshi book</th><th>Error: + book</th><th>Error: Kalshi</th><th>Same rounds: + book</th><th>Same rounds: Kalshi</th></tr></thead><tbody>${rows.join("")}</tbody></table>` +
+    `<div class="hint" style="font-size:11px">Accuracy = how often each read picked the winning side. Error = average squared miss (lower is better, 0.25 = coin flip). Kalshi = the order-book mid (where trades happen), recorded from this update on. "Same rounds" compares the two only on rounds where both were recorded. If the model's error isn't below Kalshi's there, it has no edge over the market.</div>`;
 }
 // ---- live trading (real money) status, from the relay. Turning it on happens only in Cloudflare.
 function liveHtml() {
@@ -1002,7 +1006,7 @@ function liveHtml() {
     (L.balErr ? `<div class="down" style="font-size:11px">Balance: ${L.balErr.replace(/</g, "&lt;")}</div>` : "") +
     (rows ? `<table class="cpt"><thead><tr><th>Placed</th><th>Bet</th><th>Filled</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>` : "") + more +
     (nFix ? `<div class="hint" style="font-size:11px">${nFix} bet${nFix > 1 ? "s are" : " is"} marked corrected: ${nFix > 1 ? "their" : "its"} contract count and P&amp;L once included other buys in the same market (for example your own Kalshi buys), and were recounted from the bot's own order on Dec 3.</div>` : "") +
-    `<div style="font-size:11px">Rules: same signal as paper trading, only ${(L.horizons || [300]).map(t => t / 60 + " min").join(", ")} before the close; at most ${Math.round((L.maxStake || 0.1) * 100)}% of the pot per bet (less on a small edge); one order per window, filled immediately or cancelled, paying at most ${L.limitCents != null ? L.limitCents : 1}¢ above the ask (never past the model's break-even); stops for the day after losing ${Math.round((L.dailyLoss || 0.2) * 100)}% of the budget, and for good if the pot falls below ${usd(L.floor)}. It never uses more than the ${usd(L.budget)} budget plus its own winnings.</div>` +
+    `<div style="font-size:11px">Rules: same signal as paper trading, only ${(L.horizons || [300]).map(t => t / 60 + " min").join(", ")} before the close; at most ${L.flatStake != null ? usd(L.flatStake) + " and " : ""}${Math.round((L.maxStake || 0.1) * 100)}% of the pot per bet (less on a small edge); one order per window, filled immediately or cancelled, paying at most ${L.limitCents != null ? L.limitCents : 1}¢ above the ask (never past the model's break-even); stops for the day after losing ${Math.round((L.dailyLoss || 0.2) * 100)}% of the budget, and for good if the pot falls below ${usd(L.floor)}. It never uses more than the ${usd(L.budget)} budget plus its own winnings.</div>` +
     (btn ? `<div style="margin-top:8px">${btn}</div>` : "") + `</div>`;
 }
 async function liveCtl(what) {
@@ -1725,7 +1729,7 @@ function renderDesk() {
     ["σ", "SETTLE MODEL", p == null ? "warming up" : `odds ${p >= 0.5 ? "UP " + Math.round(p * 100) : "DOWN " + Math.round((1 - p) * 100)}%`, "#b49cff", "#241d3a"],
     ["¢", "LIVE BOOK", st.trN ? `${(st.trBook / st.trN * 100).toFixed(1)}¢ vs ${st.trN} real trades` : "Kalshi order book", "#3ddc97", "#123326"],
     ["!", "RISK GATE", L ? (L.halted ? "stopped" : L.gate || "clear") : "—", L && (L.halted || L.gate) ? "#ff8295" : "#3ddc97", L && (L.halted || L.gate) ? "#3a1820" : "#123326"],
-    ["÷", "SIZER", `half-Kelly · max ${Math.round(((L && L.maxStake) || 0.1) * 100)}% of pot`, "#b49cff", "#241d3a"],
+    ["÷", "SIZER", `${L && L.flatStake != null ? "$" + L.flatStake + " flat · " : ""}half-Kelly · max ${Math.round(((L && L.maxStake) || 0.1) * 100)}% of pot`, "#b49cff", "#241d3a"],
     ["↯", "EXECUTOR", "fill-or-cancel · ask + 1¢", "#3ddc97", "#123326"],
     ["◎", "SETTLER", L ? `${L.filledBets || 0} settled · ${L.wins || 0} won` : "Kalshi results + fees", "#f2c057", "#3a2f12"],
     ["▮", "CANDLES", P && P.strategies ? `${P.strategies.length - 1} strategies on paper · live: ${(L && L.strategyLabel) || "settle model"}` : "1-min candle patterns", "#e8a35f", "#3a2814"]];
