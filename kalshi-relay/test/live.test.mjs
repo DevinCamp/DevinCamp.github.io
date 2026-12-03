@@ -4,7 +4,7 @@ import fs from "fs"; import os from "os"; import path from "path"; import assert
 const src = fs.readFileSync(new URL("../src/index.js", import.meta.url), "utf8").replace(/^import .*$/m, "class DurableObject {}");
 const f = path.join(os.tmpdir(), "relay_mod_live.mjs"); fs.writeFileSync(f, src);
 const M = await import(f);
-const { liveSize, liveLimit, liveGate, liveResult, liveAccount, parseBalance, parseShardBalances, shardBalance, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult, Relay } = M;
+const { liveTargetSize, liveSize, liveLimit, liveGate, liveResult, liveAccount, parseBalance, parseShardBalances, shardBalance, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult, Relay } = M;
 
 // ---- sizing: min(max stake, half Kelly) of the pot, whole contracts, never more than is free or on offer
 const fee = p => 0.07 * p * (1 - p);
@@ -23,6 +23,19 @@ assert.equal(liveSize(25, 25, d, 0.10, 100), liveSize(25, 25, d, 0.10), "a big f
 assert.equal(liveSize(25, 25, d, 0.10, 0), 0, "flat 0 = no bets");
 for (const [eq, k, px] of [[25, 0.2, 0.58], [30, 0.05, 0.9], [12, 0.5, 0.1], [25, 0.01, 0.5]]) {
   const x = { price: px, kelly: k, depth: 999 }; assert(liveSize(eq, eq, x, 0.10, 1) <= liveSize(eq, eq, x, 0.10), "flat sizing never bets more than the old rule"); }
+
+// ---- underdog bets: enough contracts to win $7, only when that costs at most 20% of the pot
+{ const u = (price, extra = {}) => ({ price, kelly: 0.01, depth: 999, ...extra }), win = (n, p) => n * (1 - p - fee(p));
+  const n15 = liveTargetSize(25, 25, u(0.15), 7, 0.2); assert.equal(n15, 9, "15c: 9 contracts"); assert(win(n15, 0.15) >= 7 && win(n15 - 1, 0.15) < 7, "the fewest that win $7");
+  assert.equal(liveTargetSize(25, 25, u(0.58), 7, 0.2), 0, "58c favorite: a $7 win would cost ~$10.70, over 20% of $25");
+  assert.equal(liveTargetSize(28.53, 99, u(0.44), 7, 0.2), 0, "44c: $5.94 > 20% of $28.53");
+  assert.equal(liveTargetSize(28.53, 99, u(0.42), 7, 0.2), 13, "42c: 13 contracts for $5.68, just under 20% of $28.53");
+  assert.equal(liveTargetSize(25, 25, u(0.58), 7, 0.5), 0, "LIVE_BIG_MAX can't go above 20%");
+  assert.equal(liveTargetSize(25, 1, u(0.15), 7, 0.2), Math.floor(1 / (0.15 + fee(0.15))), "never more than the free money");
+  assert.equal(liveTargetSize(25, 25, u(0.15, { depth: 4 }), 7, 0.2), 4, "never more than is on offer");
+  assert.equal(liveTargetSize(25, 25, u(0.15), 0, 0.2), 0, "LIVE_TARGET_WIN=0 turns it off");
+  for (const p of [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9]) for (const eq of [10, 25, 40]) {
+    const n = liveTargetSize(eq, eq, u(p), 7, 0.2); assert(n * (p + fee(p)) <= eq * 0.2 + 1e-9, `never over 20% of the pot (${p}, ${eq})`); } }
 
 // ---- buy limit: ask + LIVE_LIMIT_CENTS, never past the model's break-even
 const dl = { price: 0.58, q: 0.68 };                                  // ask 57c, judged at 58c
@@ -106,7 +119,7 @@ const kalshi = (over = {}) => async (url, opt = {}) => {
   if (u.includes("/portfolio/balance")) return J(over.balanceJson || { balance: over.balance ?? 5000 });
   if (u.includes("/portfolio/fills")) return J({ fills: [{ order_id: "o1", outcome_side: "yes", book_side: "bid", count_fp: "4.00", yes_price_dollars: "0.5800", no_price_dollars: "0.4200", fee_cost: "0.0700" },
     ...(over.otherFills || [])], cursor: "" });
-  if (u.includes("/orderbook")) return J({ orderbook: { yes: [[55, 60]], no: [[43, 80]] } });
+  if (u.includes("/orderbook")) return J(over.book || { orderbook: { yes: [[55, 60]], no: [[43, 80]] } });
   if (u.includes("status=settled")) return J({ markets: [{ close_time: new Date((over.settledClose || cl) * 1000).toISOString(), result: over.result || "yes" }] });
   return J({ markets: [{ ticker: "KXBTC15M-T", exchange_index: 2, close_time: new Date(cl * 1000).toISOString(), yes_bid_dollars: "0.5500", yes_ask_dollars: "0.5700" }] });
 };
@@ -192,7 +205,20 @@ assert(+posts()[0].body.price <= 0.60, "never more than 3c over the 57c ask"); a
 { const { LIVE_FLAT_STAKE, ...defEnv } = liveEnv;
   [r, mem] = mk(defEnv); calls = []; globalThis.fetch = kalshi();
   await r.checkpoints("BTC-USD", cl - 300);
-  assert.equal(posts()[0].body.count, "1", "$1 flat stake by default"); assert.equal((await r.liveReport()).flatStake, 1); }
+  assert.equal(posts()[0].body.count, "1", "$1 flat stake by default"); assert.equal((await r.liveReport()).flatStake, 1);
+  assert.equal(mem.get("live").orders[0].big, undefined, "a 58c favorite isn't an underdog bet");
+  // underdog: Yes offered at 12c (No bid 88c) while the model says Up is likely -> buy enough to win $7
+  const dog = { orderbook: { yes: [[10, 60]], no: [[88, 80]] } };
+  [r, mem] = mk(defEnv); calls = []; globalThis.fetch = kalshi({ book: dog });
+  await r.checkpoints("BTC-USD", cl - 300);
+  const pd = posts()[0].body, pl = +pd.price, nd = +pd.count;
+  assert.equal(pd.side, "bid"); assert(pl >= 0.12 && pl <= 0.13);
+  assert.equal(nd, Math.ceil(7 / (1 - pl - fee(pl))), "fewest contracts that win $7 at the limit");
+  assert(nd * (pl + fee(pl)) <= 0.2 * 25, "within 20% of the pot"); assert.equal(mem.get("live").orders[0].big, true);
+  assert.equal((await r.liveReport()).targetWin, 7);
+  // LIVE_TARGET_WIN=0: back to the $1 flat stake
+  [r, mem] = mk({ ...defEnv, LIVE_TARGET_WIN: "0" }); calls = []; globalThis.fetch = kalshi({ book: dog });
+  await r.checkpoints("BTC-USD", cl - 300); assert.equal(+posts()[0].body.count, Math.floor(1 / (pl + fee(pl))), "flat $1 when the target is off"); }
 
 console.log("live tests passed");
 
