@@ -14,14 +14,26 @@ assert.equal(liveSize(25, 1, d, 0.10), 1, "only $1 free");
 assert.equal(liveSize(25, 25, { ...d, depth: 2 }, 0.10), 2, "only 2 on offer");
 assert.equal(liveSize(25, 25, { ...d, kelly: 0.02 }, 0.10), 0, "tiny edge: stake below one contract");
 assert.equal(liveSize(25, 25, { ...d, price: 0.2, kelly: 0.5 }, 0.20), Math.floor(5 / (0.2 + fee(0.2))), "max stake caps a big Kelly");
+// flat stake: a fixed $ amount per bet; the % cap and half Kelly can only make it smaller, never bigger than before
+assert.equal(liveSize(25, 25, d, 0.10, 1), 1, "$1 flat at 58c = 1 contract (the 10% cap alone would allow 4)");
+assert.equal(liveSize(25, 25, { ...d, price: 0.15 }, 0.10, 1), Math.floor(1 / (0.15 + fee(0.15))), "$1 flat at 15c = 6 contracts");
+assert.equal(liveSize(25, 25, { ...d, kelly: 0.03 }, 0.10, 1), Math.floor(0.75 / (0.58 + fee(0.58))), "half Kelly below $1 still wins: $0.75 buys 1");
+assert.equal(liveSize(25, 25, { ...d, kelly: 0.02 }, 0.10, 1), 0, "small edge: half Kelly keeps it under one contract");
+assert.equal(liveSize(25, 25, d, 0.10, 100), liveSize(25, 25, d, 0.10), "a big flat stake can't exceed the 10% cap");
+assert.equal(liveSize(25, 25, d, 0.10, 0), 0, "flat 0 = no bets");
+for (const [eq, k, px] of [[25, 0.2, 0.58], [30, 0.05, 0.9], [12, 0.5, 0.1], [25, 0.01, 0.5]]) {
+  const x = { price: px, kelly: k, depth: 999 }; assert(liveSize(eq, eq, x, 0.10, 1) <= liveSize(eq, eq, x, 0.10), "flat sizing never bets more than the old rule"); }
 
 // ---- buy limit: ask + LIVE_LIMIT_CENTS, never past the model's break-even
 const dl = { price: 0.58, q: 0.68 };                                  // ask 57c, judged at 58c
 assert.equal(liveLimit(dl, 1), 0.58, "default 1c = today's limit");
 assert.equal(liveLimit(dl, 0), 0.57, "0 = the ask itself");
-assert.equal(liveLimit(dl, 5), 0.62, "5c above the ask");
-const be = liveLimit(dl, 10); assert(be < 0.67 && 0.68 - be - fee(be) > 0 && 0.68 - (be + 0.001) - fee(be + 0.001) <= 0, "10c is cut to the break-even price");
-assert.equal(liveLimit(dl, 50), liveLimit(dl, 10), "never more than 10c above the ask");
+assert.equal(liveLimit(dl, 3), 0.60, "3c above the ask");
+assert.equal(liveLimit(dl, 5), 0.60, "hard max is 3c above the ask (was 10c)");
+assert.equal(liveLimit(dl, 10), 0.60, "a 10c setting is cut to 3c");
+const dn = { price: 0.58, q: 0.60 };                                  // break-even (q = p + fee) is about 58.3c, inside the 3c reach
+const be = liveLimit(dn, 3); assert(be < 0.59 && 0.60 - be - fee(be) > 0 && 0.60 - (be + 0.001) - fee(be + 0.001) <= 0, "cut to the break-even price");
+assert.equal(liveLimit(dl, 50), liveLimit(dl, 3), "never more than 3c above the ask");
 assert.equal(liveLimit({ price: 0.98, q: 0.999 }, 5), 0.99, "never above 99c");
 assert.equal(liveLimit({ price: 0.58, q: 0.57 }, 3), null, "no positive-edge price: no order");
 
@@ -80,7 +92,7 @@ assert.deepEqual(parseFills({ fills: [
 // ---- full flow with a mocked Kalshi
 const pem = k => k.export({ type: "pkcs8", format: "pem" });
 const feedKey = pem(crypto.generateKeyPairSync("ed25519").privateKey), tradeKey = pem(crypto.generateKeyPairSync("ed25519").privateKey);
-const liveEnv = { LIVE_TRADING: "on", KALSHI_TRADE_KEY_ID: "trade-key-id", KALSHI_TRADE_PRIVATE_KEY: tradeKey, KALSHI_KEY_ID: "feed-key-id", KALSHI_PRIVATE_KEY: feedKey };
+const liveEnv = { LIVE_FLAT_STAKE: "10", LIVE_TRADING: "on", KALSHI_TRADE_KEY_ID: "trade-key-id", KALSHI_TRADE_PRIVATE_KEY: tradeKey, KALSHI_KEY_ID: "feed-key-id", KALSHI_PRIVATE_KEY: feedKey };
 const cl = Math.ceil(Date.now() / 1000 / 900) * 900 + 900, pts = [];
 for (let t = cl - 900 - 200; t <= cl - 60; t++) pts.push([t, (t < cl - 900 ? 100000 : 100060) + Math.sin(t)]);
 const mk = env => { const mem = new Map(), r = Object.create(Relay.prototype); r.env = env; r.bootAt = Date.now() - 3600e3;
@@ -111,6 +123,9 @@ assert.deepEqual([p0.body.ticker, p0.body.side, p0.body.price, p0.body.time_in_f
 assert.equal(p0.body.action, undefined); assert.equal(p0.body.yes_price, undefined);
 assert.equal(p0.body.count, String(Math.floor(2.5 / (0.58 + fee(0.58)))), "10% of the $25 pot, as a count string");
 assert.equal(p0.headers["KALSHI-ACCESS-KEY"], "trade-key-id", "signed with the trading key, not the feed key");
+// the checkpoint records the order-book mid (ob) next to the list price, and the book is fetched once, not twice
+const cp0 = mem.get("cp:BTC-USD").at(-1); assert.equal(cp0.ob, 0.56, "book mid: Yes bid 55c, ask 1 - 43c"); assert.equal(cp0.yes, 0.56);
+assert.equal(calls.filter(c => c.u.includes("/orderbook")).length, 1, "one book read per checkpoint");
 let st = mem.get("live"); assert.equal(st.orders.length, 1); assert.equal(st.orders[0].filled, 4); assert.equal(st.orders[0].status, "filled"); assert.equal(st.orders[0].avg, 0.58);
 
 await r.checkpoints("BTC-USD", cl - 180);
@@ -163,11 +178,21 @@ assert.equal(st.orders[0].status, "error"); assert.match(st.lastErr, /400/); ass
 await r.checkpoints("BTC-USD", cl - 180); assert.equal(posts().length, 1);
 
 // LIVE_LIMIT_CENTS raises the order's limit; the stake cap is applied at that worse price
-[r, mem] = mk({ ...liveEnv, LIVE_LIMIT_CENTS: "4" }); calls = []; globalThis.fetch = kalshi();
+[r, mem] = mk({ ...liveEnv, LIVE_LIMIT_CENTS: "2" }); calls = []; globalThis.fetch = kalshi();
 await r.checkpoints("BTC-USD", cl - 300); st = mem.get("live");
-const lim4 = +posts()[0].body.price; assert(lim4 > 0.58 && lim4 <= 0.61, "limit 4c above the 57c ask, or less if the model's odds cut it");
-assert.equal(st.orders[0].limit, lim4); assert.equal(posts()[0].body.count, String(Math.floor(2.5 / (lim4 + fee(lim4)))), "10% cap holds at the higher price");
-assert.equal((await r.liveReport()).limitCents, 4);
+const lim2 = +posts()[0].body.price; assert(lim2 > 0.58 && lim2 <= 0.59, "limit 2c above the 57c ask, or less if the model's odds cut it");
+assert.equal(st.orders[0].limit, lim2); assert.equal(posts()[0].body.count, String(Math.floor(2.5 / (lim2 + fee(lim2)))), "10% cap holds at the higher price");
+assert.equal((await r.liveReport()).limitCents, 2);
+// a setting above the 3c hard max (e.g. the old 10) is cut to 3c
+[r, mem] = mk({ ...liveEnv, LIVE_LIMIT_CENTS: "10" }); calls = []; globalThis.fetch = kalshi();
+await r.checkpoints("BTC-USD", cl - 300);
+assert(+posts()[0].body.price <= 0.60, "never more than 3c over the 57c ask"); assert.equal((await r.liveReport()).limitCents, 3);
+
+// default stake: $1 flat, so the same signal buys 1 contract at 58c instead of 4
+{ const { LIVE_FLAT_STAKE, ...defEnv } = liveEnv;
+  [r, mem] = mk(defEnv); calls = []; globalThis.fetch = kalshi();
+  await r.checkpoints("BTC-USD", cl - 300);
+  assert.equal(posts()[0].body.count, "1", "$1 flat stake by default"); assert.equal((await r.liveReport()).flatStake, 1); }
 
 console.log("live tests passed");
 
