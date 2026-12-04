@@ -30,6 +30,8 @@ for (const [eq, k, px] of [[25, 0.2, 0.58], [30, 0.05, 0.9], [12, 0.5, 0.1], [25
   assert.equal(liveTargetSize(25, 25, u(0.58), 7, 0.2), 0, "58c favorite: a $7 win would cost ~$10.70, over 20% of $25");
   assert.equal(liveTargetSize(28.53, 99, u(0.44), 7, 0.2), 0, "44c: $5.94 > 20% of $28.53");
   assert.equal(liveTargetSize(28.53, 99, u(0.42), 7, 0.2), 13, "42c: 13 contracts for $5.68, just under 20% of $28.53");
+  assert.equal(liveTargetSize(28.53, 99, u(0.42), 7, 0.1), 0, "42c at the 10% default: $5.68 > $2.85");
+  assert(liveTargetSize(28.53, 99, u(0.25), 7, 0.1) > 0 && liveTargetSize(28.53, 99, u(0.30), 7, 0.1) === 0, "10% of $28.53 reaches about 28c");
   assert.equal(liveTargetSize(25, 25, u(0.58), 7, 0.5), 0, "LIVE_BIG_MAX can't go above 20%");
   assert.equal(liveTargetSize(25, 1, u(0.15), 7, 0.2), Math.floor(1 / (0.15 + fee(0.15))), "never more than the free money");
   assert.equal(liveTargetSize(25, 25, u(0.15, { depth: 4 }), 7, 0.2), 4, "never more than is on offer");
@@ -216,6 +218,15 @@ assert(+posts()[0].body.price <= 0.60, "never more than 3c over the 57c ask"); a
   assert.equal(nd, Math.ceil(7 / (1 - pl - fee(pl))), "fewest contracts that win $7 at the limit");
   assert(nd * (pl + fee(pl)) <= 0.2 * 25, "within 20% of the pot"); assert.equal(mem.get("live").orders[0].big, true);
   assert.equal((await r.liveReport()).targetWin, 7);
+  assert.equal((await r.liveReport()).bigMax, 0.1, "underdog cap defaults to 10% of the pot");
+  // 35c Yes: a $7 win needs 11 contracts (~$3.98): fits in 20% of $25 but not in the 10% default -> flat $1
+  const dog35 = { orderbook: { yes: [[33, 60]], no: [[66, 80]] } };
+  [r, mem] = mk(defEnv); calls = []; globalThis.fetch = kalshi({ book: dog35 });
+  await r.checkpoints("BTC-USD", cl - 300); { const b = posts()[0].body, p = +b.price;
+    assert.equal(+b.count, Math.floor(1 / (p + fee(p))), "over 10% of the pot: stays on the $1 stake"); assert.equal(mem.get("live").orders[0].big, undefined); }
+  [r, mem] = mk({ ...defEnv, LIVE_BIG_MAX: "0.2" }); calls = []; globalThis.fetch = kalshi({ book: dog35 });
+  await r.checkpoints("BTC-USD", cl - 300); assert.equal(mem.get("live").orders[0].big, true, "LIVE_BIG_MAX=0.2 allows it");
+  [r, mem] = mk({ ...defEnv, LIVE_BIG_MAX: "0.5" }); assert.equal((await r.liveReport()).bigMax, 0.2, "never above 20%");
   // LIVE_TARGET_WIN=0: back to the $1 flat stake
   [r, mem] = mk({ ...defEnv, LIVE_TARGET_WIN: "0" }); calls = []; globalThis.fetch = kalshi({ book: dog });
   await r.checkpoints("BTC-USD", cl - 300); assert.equal(+posts()[0].body.count, Math.floor(1 / (pl + fee(pl))), "flat $1 when the target is off"); }
