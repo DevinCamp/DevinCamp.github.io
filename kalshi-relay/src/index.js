@@ -126,9 +126,10 @@ export class Relay extends DurableObject {
     let bq = null, bookErr = ""; try { bq = await this.kalshiBook(coin, close); } catch (e) { bookErr = String(e.message || e); }   // last, so trades use the freshest quote
     const yes = q ? q.yes : null, ob = bq && bq.bid != null && bq.ask != null ? bq.yes : null;
     const k = "cp:" + coin, hist = (await this.ctx.storage.get(k)) || [];
-    hist.push({ close, t: T, p: +sm.p.toFixed(3), pc: +sm.pc.toFixed(3), yes, ob, book });
+    const cb = book ? +ps.ema.toFixed(3) : null;   // Coinbase buyers' share near the price (0..1), when fresh
+    hist.push({ close, t: T, p: +sm.p.toFixed(3), pc: +sm.pc.toFixed(3), yes, ob, book, imb: bq ? bq.imb : null, cb });
     await this.ctx.storage.put(k, hist.filter(x => x.close > now - 7 * 86400).slice(-1600));
-    if (coin === "BTC-USD") await this.paperCheckpoint(close, T, sm, q, now, { bq, err: bookErr });
+    if (coin === "BTC-USD") await this.paperCheckpoint(close, T, sm, q, now, { bq, err: bookErr, cb });
   }
   // Paper bets use Kalshi's live order book for this market (not the market list, which can lag), and only when
   // both the quote and the index are fresh and the relay has been up long enough to have clean history.
@@ -176,14 +177,15 @@ export class Relay extends DurableObject {
     const chk = `${T / 60}-min check`;
     if (skip === "warmup") { await this.deskLog({ kind: "SKIP", what: chk, why: `index history has a ${gap} s gap this round (relay restart or feed drop)` }); return bq; }
     if (skip) { await this.deskLog({ kind: "SKIP", what: chk, why: bq.ms > PAPER_MAX_QUOTE_MS ? `quote too slow (${bq.ms} ms)` : `index data ${Math.round(ixAge)} s old` }); return bq; }
+    await this.paperExits(close, T, sm.p, bq, chk);                                                // would an open model bet be better sold now?
     const pb = await this.paperBet(close, T, sm.p, bq, { listYes: listQ ? listQ.yes : null, ms: bq.ms, ixAge: +ixAge.toFixed(1) });   // model only
     if (pb && pb.status === "noedge") await this.deskLog({ kind: "SKIP", what: `${chk} · model ${fmtPct(sm.p)} UP`,
       why: `best edge ${fmtPts(pb.e.edge)} (${pb.e.side.toUpperCase()} @ ${fmtC(pb.e.price)}) after fee + slippage < ${fmtPts(PAPER_MIN_EDGE)}` });
     if (pb && pb.status === "bet") await this.deskLog({ kind: "PAPER", what: `${pb.d.side.toUpperCase()} @ ${fmtC(pb.d.price)} · ${chk}`,
       why: `model ${fmtPct(pb.d.q)} vs market ${fmtC(pb.d.price)} · edge +${fmtPts(pb.d.edge)}` });
-    const cs = candles1m(pts, nowS, 12), cands = {};
+    const cs = candles1m(pts, nowS, 12), cands = {}, bookCtx = { imb: bq.imb, cb: pre && pre.cb != null ? pre.cb : null };
     for (const name of Object.keys(CANDLE_STRATS)) {
-      const r = candleDecide(name, cs, sm.p, bq); cands[name] = r;
+      const r = candleDecide(name, cs, sm.p, bq, bookCtx); cands[name] = r;
       if (r && r.d && await this.candleBet(name, close, T, r, bq)) await this.deskLog({ kind: "CANDLE", what: `${CANDLE_STRATS[name].label}: ${r.d.side === "yes" ? "UP" : "DOWN"} @ ${fmtC(r.d.price)} · ${chk}`,
         why: `${r.sig.why} · model ${fmtPct(sm.p)} → ${fmtPct(r.p)} UP · edge +${fmtPts(r.d.edge)}` });
     }
@@ -405,6 +407,18 @@ export class Relay extends DurableObject {
     await this.ctx.storage.put(k, bets.filter(b => b.close > Date.now() / 1000 - 14 * 86400).slice(-1500));
     return { status: "bet", d };
   }
+  // Paper only: at each later checkpoint, mark an open model bet as "would sell" (once) when the order book pays more for it,
+  // after fee and 1c slippage, than the model now thinks it's worth by at least PAPER_MIN_EDGE. Hold-to-expiry results are
+  // unchanged; /paper "exits" compares the two. No real orders are involved.
+  async paperExits(close, T, q, quote, chk) {
+    const bets = (await this.ctx.storage.get(PAPER_KEY)) || [];
+    const b = bets.find(x => x.close === close && !x.out && !x.exit && x.t > T); if (!b) return null;
+    const x = paperExit(b, q, quote, T); if (!x) return null;
+    b.exit = x; await this.ctx.storage.put(PAPER_KEY, bets);
+    await this.deskLog({ kind: "PAPER", what: `would SELL ${b.side.toUpperCase()} @ ${fmtC(x.price)} · ${chk}`,
+      why: `bought @ ${fmtC(b.price)} · book pays ${fmtC(x.price - x.fee)} after fee vs model ${fmtPct(x.q)}` });
+    return x;
+  }
   async deskLog(e) {                   // the Desk's decision log: every bet, skip, fill and settlement, with the reason
     const l = (await this.ctx.storage.get("desklog")) || [];
     l.push({ t: Math.floor(Date.now() / 1000), ...e });
@@ -434,7 +448,7 @@ export class Relay extends DurableObject {
       prev: prev.length ? paperSim(prev, { flat: PAPER_FLAT }) : null, open: bets.filter(b => !b.out).length, settled: bets.filter(b => b.out).length,
       sims: [{ flat: PAPER_FLAT }, { cap: 0.10 }, { cap: 0.20 }].map(o => paperSim(bets, o)), breakdown: paperBreakdown(bets), daily: paperDaily(bets).slice(0, 30),
       assumed: { slip: PAPER_SLIP, depth: PAPER_DEPTH, minEdge: PAPER_MIN_EDGE, flat: PAPER_FLAT },
-      strategies: await this.candleReport(), liveStrategy: this.liveConfig().strategy, dailySummary: (await this.ctx.storage.get("dailysum")) || null };
+      exits: paperExitSim(bets), strategies: await this.candleReport(), liveStrategy: this.liveConfig().strategy, dailySummary: (await this.ctx.storage.get("dailysum")) || null };
   }
   // Once a day (default 00:10 UTC, secret DAILY_SUMMARY_UTC_HOUR moves it; DAILY_SUMMARY=off stops it): push yesterday's
   // paper standings (model + candle strategies, $25 flat) to every push device and log it on the Desk.
@@ -755,7 +769,7 @@ function lastTrade(j) {
   return best;
 }
 let LIVE_RETRY_MS = 1000;
-const RELAY_VERSION = "2026-12-03.underdog10";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-04.booksignals";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -765,13 +779,18 @@ function quoteFromBook(j) {
     else if (Array.isArray(c)) { for (const l of c) { const p = num(l[0]), q = num(l[1]); if (p != null && q != null && q > 0) out.push([p / 100, q]); } }
     return out; };
   const best = a => { let b = null; for (const l of a) { if (!b || l[0] > b[0]) b = [l[0], l[1]]; else if (l[0] === b[0]) b[1] += l[1]; } return b; };
-  const yb = best(lv(ob.yes_dollars, ob.yes)), nb = best(lv(ob.no_dollars, ob.no));
+  const yl = lv(ob.yes_dollars, ob.yes), nl = lv(ob.no_dollars, ob.no), yb = best(yl), nb = best(nl);
   const bid = yb ? yb[0] : null, ask = nb ? +(1 - nb[0]).toFixed(4) : null;
   if (bid == null && ask == null) return null;
   const mid = bid != null && ask != null ? (bid + ask) / 2 : bid != null ? bid : ask;
-  return { yes: +mid.toFixed(3), bid, ask, bidSize: yb ? yb[1] : null, askSize: nb ? nb[1] : null, src: "book" };
+  // Resting size within BOOK_BAND of the best price on each side: Yes bids (people wanting Up) vs No bids (wanting Down).
+  const near = (l, b) => b ? l.filter(x => x[0] >= b[0] - BOOK_BAND - 1e-9).reduce((a, x) => a + x[1], 0) : 0;
+  const yesDepth = near(yl, yb), noDepth = near(nl, nb), tot = yesDepth + noDepth;
+  return { yes: +mid.toFixed(3), bid, ask, bidSize: yb ? yb[1] : null, askSize: nb ? nb[1] : null, src: "book",
+    yesDepth: +yesDepth.toFixed(2), noDepth: +noDepth.toFixed(2), imb: tot > 0 ? +((yesDepth - noDepth) / tot).toFixed(3) : null };
 }
 const kalshiFee = p => 0.07 * p * (1 - p);
+const BOOK_BAND = 0.05;   // order-book depth counted within 5c of the best bid on each side
 // q = our chance of Yes. Buy whichever side has the bigger edge after fee and slippage; skip if the edge is small.
 function paperDecide(q, bid, ask, askSize, bidSize) {
   if (bid == null || ask == null || !(ask > 0) || !(bid >= 0) || bid > ask) return null;
@@ -816,16 +835,45 @@ const CANDLE_STRATS = {
     fn: cs => { if (cs.length < 11) return null; const c = cs[cs.length - 1], prev = cs.slice(-11, -1);
       const avg = prev.reduce((s, x) => s + (x.h - x.l), 0) / prev.length;
       if (!(avg > 0) || c.h - c.l < 2.5 * avg || body(c) === 0) return null;
-      return green(c) ? { dir: -1, why: `big green candle (${((c.h - c.l) / avg).toFixed(1)}× usual): fade it` } : { dir: 1, why: `big red candle (${((c.h - c.l) / avg).toFixed(1)}× usual): fade it` }; } }
+      return green(c) ? { dir: -1, why: `big green candle (${((c.h - c.l) / avg).toFixed(1)}× usual): fade it` } : { dir: 1, why: `big red candle (${((c.h - c.l) / avg).toFixed(1)}× usual): fade it` }; } },
+  // Order-book signals (Devin, Dec 4). Not candles, but scored the same way: paper only, tilt the model 8 pts, need a 3-pt edge.
+  kbook: { label: "Kalshi book lean", about: "much more resting size on one side of Kalshi's book (within 5¢ of the best bid): bet that side",
+    fn: (cs, x) => { const m = x && x.imb; if (m == null) return null; const pct = Math.round(50 + 50 * m);
+      return m >= BOOK_LEAN ? { dir: 1, why: `Kalshi book ${pct}% Yes bids` } : m <= -BOOK_LEAN ? { dir: -1, why: `Kalshi book ${100 - pct}% No bids` } : null; } },
+  cbbook: { label: "Coinbase book pressure", about: "buyers vs sellers within 0.25% of price on Coinbase (the push alerts' reading): bet the stronger side",
+    fn: (cs, x) => { const c = x && x.cb; if (c == null) return null; const pct = Math.round(c * 100);
+      return c >= 0.5 + CB_LEAN ? { dir: 1, why: `Coinbase ${pct}% buyers` } : c <= 0.5 - CB_LEAN ? { dir: -1, why: `Coinbase ${100 - pct}% sellers` } : null; } }
 };
+const BOOK_LEAN = 0.3, CB_LEAN = 0.1;   // Kalshi: 65/35 split of resting size; Coinbase: 60/40 buyers vs sellers
 const CANDLE_TILT = 0.08;                   // a signal moves the model's odds 8 points its way
 // A strategy bets only when it has a signal AND, after tilting the model's odds its way, its side has the usual 3-pt edge.
-function candleDecide(name, cs, modelP, quote) {
+function candleDecide(name, cs, modelP, quote, ctx = {}) {
   const S = CANDLE_STRATS[name]; if (!S || modelP == null || !quote) return null;
-  const sig = S.fn(cs); if (!sig) return null;
+  const sig = S.fn(cs, ctx || {}); if (!sig) return null;
   const p = Math.min(0.99, Math.max(0.01, modelP + CANDLE_TILT * sig.dir));
   const d = paperDecide(p, quote.bid, quote.ask, quote.askSize, quote.bidSize);
   return { sig, p, d: d && d.side === (sig.dir > 0 ? "yes" : "no") ? d : null };
+}
+// Early exit (paper): sell our side at its bid (Yes: the Yes bid; No: 1 - the Yes ask) minus 1c slippage and the fee, when
+// that beats the model's current odds for our side by PAPER_MIN_EDGE. Covers both taking a profit and cutting a loss.
+function paperExit(b, q, quote, T) {
+  if (!b || q == null || !quote) return null;
+  const raw = b.side === "yes" ? quote.bid : quote.ask != null ? 1 - quote.ask : null; if (raw == null) return null;
+  const price = +(raw - PAPER_SLIP).toFixed(3); if (!(price > 0)) return null;
+  const fee = kalshiFee(price), ours = b.side === "yes" ? q : 1 - q;
+  if (!(price - fee - ours >= PAPER_MIN_EDGE)) return null;
+  return { t: T, price, fee: +fee.toFixed(4), q: +ours.toFixed(3) };
+}
+// Settled model bets, $25 flat: holding every bet to expiry vs selling where paperExit said so.
+function paperExitSim(bets) {
+  let n = 0, sold = 0, soldWouldWin = 0, hold = 0, withExits = 0;
+  for (const b of bets.filter(x => x.out)) {
+    const r = paperFill(b, PAPER_FLAT); if (!(r.contracts > 0)) continue;
+    n++; hold += r.pnl;
+    if (b.exit) { sold++; if (r.won) soldWouldWin++; withExits += r.contracts * (b.exit.price - b.exit.fee - (b.price + b.fee)); }
+    else withExits += r.pnl;
+  }
+  return { bets: n, sold, soldWouldWin, hold: +hold.toFixed(2), withExits: +withExits.toFixed(2), diff: +(withExits - hold).toFixed(2) };
 }
 // The best side and its edge even when it's too small to bet (for the Desk's log).
 function paperEdge(q, bid, ask) {
@@ -1034,7 +1082,7 @@ function liveOrderResult(res, side) { // V2 create-order response -> our order r
   return { orderId: res.order_id || null, filled, status: filled > 0 ? (rem > 0 ? "partly filled" : "filled") : "not filled",
     ...(avgYes != null && filled > 0 ? { avg: +(side === "yes" ? avgYes : 1 - avgYes).toFixed(4) } : {}), ...(fee != null && filled > 0 ? { feeEach: fee } : {}) };
 }
-export { liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
+export { paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
 export async function fetchBook(coin) {
   if (Date.now() >= cbBackoff.until) {
     try {

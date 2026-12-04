@@ -2,7 +2,7 @@
 import fs from "fs"; import os from "os"; import path from "path"; import assert from "assert";
 const src = fs.readFileSync(new URL("../src/index.js", import.meta.url), "utf8").replace(/^import .*$/m, "class DurableObject {}");
 const f = path.join(os.tmpdir(), "relay_mod_paper.mjs"); fs.writeFileSync(f, src);
-const { paperDecide, paperSim, paperBreakdown, paperDaily, yesFromMarket, quoteFromBook, lastTrade, histGap, packHist, unpackHist, Relay } = await import(f);
+const { paperExit, paperExitSim, paperDecide, paperSim, paperBreakdown, paperDaily, yesFromMarket, quoteFromBook, lastTrade, histGap, packHist, unpackHist, Relay } = await import(f);
 
 // ---- decision
 assert.equal(paperDecide(0.5, 0.49, 0.51), null, "no edge, no bet");
@@ -149,3 +149,42 @@ assert.equal(dly[0].bets, 1); assert(dly[0].pnl > 0);
 assert.equal(dly[1].bets, 2); assert.equal(dly[1].wins, 1);
 assert(Math.abs(dly[1].pnl - (25 / 0.5175 * (1 - 0.5175) - 25)) < 0.02);
 console.log("paper daily tests passed");
+
+// ---- order-book depth: resting size within 5c of the best bid on each side, and the Yes-vs-No imbalance
+{
+  const q = quoteFromBook({ orderbook: { yes: [[55, 60], [52, 40], [45, 100]], no: [[43, 80], [40, 20], [30, 500]] } });
+  assert.deepEqual([q.yesDepth, q.noDepth, q.imb], [100, 100, 0], "levels more than 5c below the best don't count");
+  const q2 = quoteFromBook({ orderbook: { yes: [[55, 300]], no: [[43, 100]] } }); assert.equal(q2.imb, 0.5, "300 vs 100 = +0.5 (Yes heavy)");
+  assert.equal(quoteFromBook({ orderbook: { yes: [[20, 5]], no: null } }).imb, 1);
+}
+// the checkpoint row records the book imbalance (and Coinbase pressure when fresh; none in this test)
+{ const [r3, m3] = mkRelay(); r3.hist = new Map([["BRTI", pts]]); r3.bootAt = Date.now() - 3600e3; globalThis.fetch = route();
+  await r3.checkpoints("BTC-USD", now); const row = m3.get("cp:BTC-USD")[0];
+  assert.equal(row.imb, +((60 - 80) / 140).toFixed(3)); assert.equal(row.cb, null); }
+
+// ---- early exit (paper only): sell when the book pays more, after fee + 1c, than the model's odds by 3+ pts
+{
+  const yb = { side: "yes", price: 0.4, fee: 0.07 * 0.4 * 0.6, t: 300 };
+  const x = paperExit(yb, 0.7, { bid: 0.8, ask: 0.82 }, 180);
+  assert(x && x.price === 0.79 && x.t === 180 && x.q === 0.7, "take profit: bid 80c - 1c vs model 70%");
+  assert.equal(paperExit(yb, 0.78, { bid: 0.8, ask: 0.82 }, 180), null, "model 78% vs 77.8c after fee: hold");
+  const nb = { side: "no", price: 0.6, fee: 0.07 * 0.6 * 0.4, t: 300 };
+  const xn = paperExit(nb, 0.85, { bid: 0.7, ask: 0.75 }, 120);
+  assert(xn && xn.price === 0.24, "cut a loss: No sells at 1 - 75c - 1c = 24c when the model gives No only 15%");
+  assert.equal(paperExit(nb, 0.85, { bid: 0.7, ask: null }, 120), null, "no price to sell at");
+  // sim: one winner held, one loser sold early, one winner sold early
+  const B = (out, side, price, exit) => ({ close: 1e9, side, price, fee: 0.07 * price * (1 - price), depth: 1000, out, ...(exit ? { exit } : {}) });
+  const s = paperExitSim([B("up", "yes", 0.5), B("up", "no", 0.4, { price: 0.2, fee: 0.07 * 0.2 * 0.8 }), B("up", "yes", 0.3, { price: 0.9, fee: 0.07 * 0.9 * 0.1 }), B(null, "yes", 0.5)]);
+  assert.deepEqual([s.bets, s.sold, s.soldWouldWin], [3, 2, 1]);
+  const c = p => p + 0.07 * p * (1 - p), n = p => 25 / c(p);
+  const hold = n(0.5) * (1 - c(0.5)) - 25 + n(0.3) * (1 - c(0.3));
+  const ex = n(0.5) * (1 - c(0.5)) + n(0.4) * (0.2 - 0.07 * 0.2 * 0.8 - c(0.4)) + n(0.3) * (0.9 - 0.07 * 0.9 * 0.1 - c(0.3));
+  assert(Math.abs(s.hold - hold) < 0.02 && Math.abs(s.withExits - ex) < 0.02, "hold vs sell P&L");
+  // the relay marks an open model bet once, logs it on the Desk, and never touches settled bets
+  const [r4, m4] = mkRelay(); m4.set("paper3:BTC-USD", [{ close: 5e9, t: 300, ...yb, out: null }]);
+  await r4.paperExits(5e9, 180, 0.7, { bid: 0.8, ask: 0.82 }, "3-min check");
+  assert.equal(m4.get("paper3:BTC-USD")[0].exit.price, 0.79); assert.match(m4.get("desklog")[0].what, /would SELL YES/);
+  await r4.paperExits(5e9, 120, 0.1, { bid: 0.95, ask: 0.97 }, "2-min check"); assert.equal(m4.get("paper3:BTC-USD")[0].exit.t, 180, "first exit only");
+  assert.equal(await r4.paperExits(5e9, 300, 0.1, { bid: 0.95, ask: 0.97 }, "5-min check"), null, "not before or at the buy checkpoint");
+}
+console.log("paper exit + book depth tests passed");

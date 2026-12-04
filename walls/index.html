@@ -1027,7 +1027,12 @@ function stratTable(P) {         // candle strategies vs the model, $25 flat sta
   const rows = P.strategies.map(s => { const v = VERD[s.verdict] || ["–", "hint", ""];
     return `<tr><td>${s.label}${s.baseline ? ' <span class="hint">· baseline</span>' : ""}${s.name === P.liveStrategy ? ' <b style="color:var(--up)">· LIVE</b>' : ""}</td><td>${s.bets || 0}${s.open ? `<span class="hint">+${s.open}</span>` : ""}</td><td>${s.bets ? pct(s.wins / s.bets) : "–"}</td><td class="hint">${s.breakEven != null ? pct(s.breakEven) : "–"}</td><td class="${(s.pnl || 0) >= 0 ? "up" : "down"}">${s.bets ? usd(s.pnl) : "–"}</td><td class="${v[1]}" title="${v[2]}${s.z != null ? " · z " + s.z : ""}">${v[0]}</td></tr>`; }).join("");
   return `<table class="cpt"><thead><tr><th>Strategy (paper, $25 flat)</th><th>Bets</th><th>Won</th><th title="win rate needed to break even at the prices paid, fees included">Need</th><th>P&amp;L</th><th title="is the record better than luck?">Luck?</th></tr></thead><tbody>${rows}</tbody></table>` +
-    `<div class="hint" style="font-size:11px">Need = win rate that breaks even at the prices paid (fees included). Luck? compares Won with Need: "luck" means the gap could be chance; it takes "edge" (2 standard errors) and 30+ bets to count. The settle model row is the baseline the candle filters have to beat.</div>`;
+    `<div class="hint" style="font-size:11px">Need = win rate that breaks even at the prices paid (fees included). Luck? compares Won with Need: "luck" means the gap could be chance; it takes "edge" (2 standard errors) and 30+ bets to count. The settle model row is the baseline the candle filters have to beat.</div>` + exitLine(P);
+}
+function exitLine(P) {           // paper early-sell test on the model's bets: hold to expiry vs sell when the book pays more than the model's odds
+  const X = P && P.exits; if (!X || !X.bets) return "";
+  const usd = x => (x >= 0 ? "+$" : "−$") + Math.abs(x).toFixed(2);
+  return `<div class="hint" style="font-size:11px">Early selling (paper, model bets): would have sold <b>${X.sold}</b> of ${X.bets}${X.sold ? ` (${X.soldWouldWin} of them went on to win)` : ""}. Hold to the end <b class="${X.hold >= 0 ? "up" : "down"}">${usd(X.hold)}</b> vs sell early <b class="${X.withExits >= 0 ? "up" : "down"}">${usd(X.withExits)}</b> (${usd(X.diff)}).</div>`;
 }
 function paperHtml() {
   if (S.product !== "BTC-USD") return "";
