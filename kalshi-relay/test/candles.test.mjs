@@ -90,7 +90,7 @@ const past = Math.floor(Date.now() / 1000 / 900) * 900 - 900, b0 = mem.get("cpap
 globalThis.fetch = kalshi({ settledClose: past });
 const rep = await rr.paperReport();
 const mrow = rep.strategies.find(x => x.name === "momentum"); assert.equal(mrow.bets, 1); assert.equal(mrow.wins, 1); assert(mrow.pnl > 0);
-assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 6); assert.equal(rep.liveStrategy, "model");
+assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 8); assert.equal(rep.liveStrategy, "model");
 assert.equal(mrow.verdict, "too few", "1 bet is too few to judge"); assert(mrow.breakEven > 0 && mrow.breakEven < 1);
 assert.equal(rep.strategies[0].baseline, true); assert.equal(rep.strategies[0].verdict, "no bets");
 
@@ -134,4 +134,13 @@ assert.equal(dailyStandings({ hammer: sets.hammer }, "2026-11-25").title, "Paper
   const [r4] = mk({ DAILY_SUMMARY: "off" }); assert.equal(await r4.dailySummary(t + 700), null, "DAILY_SUMMARY=off");
   const [r5] = mk({ DAILY_SUMMARY_UTC_HOUR: "14" }); assert.equal(await r5.dailySummary(t + 700), null, "moved to 14:10 UTC");
 }
+// ---- order-book strategies (paper): Kalshi book lean and Coinbase book pressure
+{ const S = CANDLE_STRATS;
+  assert.equal(S.kbook.fn([], { imb: 0.4 }).dir, 1); assert.equal(S.kbook.fn([], { imb: -0.31 }).dir, -1);
+  assert.equal(S.kbook.fn([], { imb: 0.1 }), null); assert.equal(S.kbook.fn([], {}), null); assert.equal(S.kbook.fn([]), null);
+  assert.equal(S.cbbook.fn([], { cb: 0.62 }).dir, 1); assert.equal(S.cbbook.fn([], { cb: 0.38 }).dir, -1); assert.equal(S.cbbook.fn([], { cb: 0.5 }), null);
+  const r = candleDecide("kbook", [], 0.6, { bid: 0.55, ask: 0.57, askSize: 50, bidSize: 50 }, { imb: 0.5 });
+  assert.equal(r.d.side, "yes"); assert(Math.abs(r.p - 0.68) < 1e-9, "tilts the model 8 pts toward the heavy side");
+  assert.equal(candleDecide("kbook", [], 0.6, { bid: 0.55, ask: 0.57 }, {}), null, "no book reading, no signal");
+  for (const n of ["momentum", "engulfing", "hammer", "breakout", "fade"]) assert.doesNotThrow(() => candleDecide(n, [], 0.5, { bid: 0.4, ask: 0.42 }, { imb: 1 })); }
 console.log("candle strategy tests passed");
