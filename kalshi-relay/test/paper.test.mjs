@@ -27,7 +27,8 @@ assert.equal(stop.bets, 2, "daily 20% loss stop");
 
 // ---- breakdown
 const bd = paperBreakdown([bet(1e9, "up", { t: 300, price: 0.2 }), bet(1e9 + 900, "down", { t: 60, price: 0.9 })]);
-assert.deepEqual(bd.map(r => r.key).sort(), ["p<30", "p>70", "t300", "t60"]);
+assert.deepEqual(bd.map(r => r.key).sort(), ["p<30", "p>70", "t300", "t300 p<30", "t60", "t60 p>70"], "time, price, and the two together");
+assert.equal(bd.find(r => r.key === "t300 p<30").wins, 1); assert.equal(bd.find(r => r.key === "t60 p>70").wins, 0);
 assert.equal(bd.find(r => r.key === "p<30").wins, 1);
 assert.equal(yesFromMarket({ yes_bid: 40, yes_ask: 44 }), 0.42);
 

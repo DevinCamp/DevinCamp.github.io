@@ -90,7 +90,7 @@ const past = Math.floor(Date.now() / 1000 / 900) * 900 - 900, b0 = mem.get("cpap
 globalThis.fetch = kalshi({ settledClose: past });
 const rep = await rr.paperReport();
 const mrow = rep.strategies.find(x => x.name === "momentum"); assert.equal(mrow.bets, 1); assert.equal(mrow.wins, 1); assert(mrow.pnl > 0);
-assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 8); assert.equal(rep.liveStrategy, "model");
+assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 9); assert.equal(rep.liveStrategy, "model");
 assert.equal(mrow.verdict, "too few", "1 bet is too few to judge"); assert(mrow.breakEven > 0 && mrow.breakEven < 1);
 assert.equal(rep.strategies[0].baseline, true); assert.equal(rep.strategies[0].verdict, "no bets");
 
@@ -143,4 +143,13 @@ assert.equal(dailyStandings({ hammer: sets.hammer }, "2026-11-25").title, "Paper
   assert.equal(r.d.side, "yes"); assert(Math.abs(r.p - 0.68) < 1e-9, "tilts the model 8 pts toward the heavy side");
   assert.equal(candleDecide("kbook", [], 0.6, { bid: 0.55, ask: 0.57 }, {}), null, "no book reading, no signal");
   for (const n of ["momentum", "engulfing", "hammer", "breakout", "fade"]) assert.doesNotThrow(() => candleDecide(n, [], 0.5, { bid: 0.4, ask: 0.42 }, { imb: 1 })); }
+// ---- Dec 6: kbook and hammer retired (kept in the report, no new bets); 5-min underdogs paper strategy
+{ const { activeStrats } = M; const act = activeStrats();
+  assert(!act.includes("kbook") && !act.includes("hammer") && act.includes("underdog") && act.includes("engulfing"));
+  const q = { bid: 0.2, ask: 0.22, askSize: 50, bidSize: 50 };
+  const u = candleDecide("underdog", [], 0.4, q, { T: 300 }); assert.equal(u.d.side, "yes"); assert(u.d.price <= 0.30, "buys Up at 23c");
+  assert.equal(candleDecide("underdog", [], 0.4, q, { T: 180 }), null, "5-min check only");
+  assert.equal(candleDecide("underdog", [], 0.8, { bid: 0.55, ask: 0.57 }, { T: 300 }), null, "58c is not an underdog");
+  assert.equal(candleDecide("underdog", [], 0.22, q, { T: 300 }), null, "no edge, no bet");
+  const dn = candleDecide("underdog", [], 0.6, { bid: 0.78, ask: 0.8 }, { T: 300 }); assert.equal(dn.d.side, "no"); assert(dn.d.price <= 0.30, "buys Down at 23c"); }
 console.log("candle strategy tests passed");

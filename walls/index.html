@@ -976,6 +976,12 @@ function cpTable() {
     `<div class="hint" style="font-size:11px">Accuracy = how often each read picked the winning side. Error = average squared miss (lower is better, 0.25 = coin flip). Kalshi = the order-book mid (where trades happen), recorded from this update on. "Same rounds" compares the two only on rounds where both were recorded. If the model's error isn't below Kalshi's there, it has no edge over the market.</div>`;
 }
 // ---- live trading (real money) status, from the relay. Turning it on happens only in Cloudflare.
+// The live bot had a bet but couldn't place it for a reason that needs you (empty crypto shard, balance, daily stop...),
+// and nothing has gone through since. Same rule as the relay's push alert.
+function liveBlocked(L) {
+  if (!L || !L.lastSkip || !L.lastSkipAt || !L.alert || L.alert.why !== L.lastSkip) return null;
+  return Date.now() / 1000 - L.lastSkipAt < 3 * 3600 ? L.lastSkip : null;
+}
 function liveHtml() {
   if (S.product !== "BTC-USD") return "";
   const L = RES.live; if (!L) return "";
@@ -998,6 +1004,7 @@ function liveHtml() {
   const btn = L.on && L.hasKey ? (L.halted ? `<button type="button" data-live="resume">Resume live trading</button>` : `<button type="button" data-live="stop" style="border-color:var(--down);color:var(--down)">Stop live trading now</button>`) : "";
   return `<div style="margin-top:10px;padding:10px 12px;border:1px solid ${L.on && L.hasKey && !L.halted ? "var(--down)" : "var(--line)"};border-radius:10px">` +
     `<b style="color:var(--text)">Live trading · BTC · real money</b><div class="${cls}">${state}</div>` +
+    (liveBlocked(L) ? `<div class="down" style="margin-top:4px">⚠ Couldn't place its last bet: ${esc(liveBlocked(L))}</div>` : "") +
     (L.on || (L.orders || []).length ? `<div>Pot ${usd(L.equity)} of a ${usd(L.budget)} budget (${sgn(L.realized || 0)} so far, ${sgn(L.todayPnl || 0)} today)` +
       (L.openCost ? ` · ${usd(L.openCost)} in open bets` : "") + (L.balance != null ? ` · Kalshi balance ${usd(L.balance)}` + (L.shardBalance != null ? `, ${usd(L.shardBalance)} of it on the crypto shard the bot trades from` : "") : "") +
       (L.filledBets ? ` · ${L.filledBets} filled bets, ${L.wins} won` : "") + `</div>` : "") +
@@ -1025,14 +1032,14 @@ function stratTable(P) {         // candle strategies vs the model, $25 flat sta
   const VERD = { edge: ["edge", "up", "won clearly more often than the prices paid imply (z ≥ 2)"], losing: ["losing", "down", "won clearly less often than break-even (z ≤ −2)"],
     luck: ["luck", "hint", "within luck of break-even (|z| < 2): no evidence either way yet"], "too few": ["too few", "hint", "fewer than 30 settled bets"], "no bets": ["–", "hint", "no settled bets yet"] };
   const rows = P.strategies.map(s => { const v = VERD[s.verdict] || ["–", "hint", ""];
-    return `<tr><td>${s.label}${s.baseline ? ' <span class="hint">· baseline</span>' : ""}${s.name === P.liveStrategy ? ' <b style="color:var(--up)">· LIVE</b>' : ""}</td><td>${s.bets || 0}${s.open ? `<span class="hint">+${s.open}</span>` : ""}</td><td>${s.bets ? pct(s.wins / s.bets) : "–"}</td><td class="hint">${s.breakEven != null ? pct(s.breakEven) : "–"}</td><td class="${(s.pnl || 0) >= 0 ? "up" : "down"}">${s.bets ? usd(s.pnl) : "–"}</td><td class="${v[1]}" title="${v[2]}${s.z != null ? " · z " + s.z : ""}">${v[0]}</td></tr>`; }).join("");
+    return `<tr><td>${s.label}${s.baseline ? ' <span class="hint">· baseline</span>' : ""}${s.name === P.liveStrategy ? ' <b style="color:var(--up)">· LIVE</b>' : ""}${s.retired ? ` <span class="hint" title="${esc(s.retired)}">· retired</span>` : ""}</td><td>${s.bets || 0}${s.open ? `<span class="hint">+${s.open}</span>` : ""}</td><td>${s.bets ? pct(s.wins / s.bets) : "–"}</td><td class="hint">${s.breakEven != null ? pct(s.breakEven) : "–"}</td><td class="${(s.pnl || 0) >= 0 ? "up" : "down"}">${s.bets ? usd(s.pnl) : "–"}</td><td class="${v[1]}" title="${v[2]}${s.z != null ? " · z " + s.z : ""}">${v[0]}</td></tr>`; }).join("");
   return `<table class="cpt"><thead><tr><th>Strategy (paper, $25 flat)</th><th>Bets</th><th>Won</th><th title="win rate needed to break even at the prices paid, fees included">Need</th><th>P&amp;L</th><th title="is the record better than luck?">Luck?</th></tr></thead><tbody>${rows}</tbody></table>` +
     `<div class="hint" style="font-size:11px">Need = win rate that breaks even at the prices paid (fees included). Luck? compares Won with Need: "luck" means the gap could be chance; it takes "edge" (2 standard errors) and 30+ bets to count. The settle model row is the baseline the candle filters have to beat.</div>` + exitLine(P);
 }
 function exitLine(P) {           // paper early-sell test on the model's bets: hold to expiry vs sell when the book pays more than the model's odds
   const X = P && P.exits; if (!X || !X.bets) return "";
   const usd = x => (x >= 0 ? "+$" : "−$") + Math.abs(x).toFixed(2);
-  return `<div class="hint" style="font-size:11px">Early selling (paper, model bets): would have sold <b>${X.sold}</b> of ${X.bets}${X.sold ? ` (${X.soldWouldWin} of them went on to win)` : ""}. Hold to the end <b class="${X.hold >= 0 ? "up" : "down"}">${usd(X.hold)}</b> vs sell early <b class="${X.withExits >= 0 ? "up" : "down"}">${usd(X.withExits)}</b> (${usd(X.diff)}).</div>`;
+  return `<div class="hint" style="font-size:11px">Early selling (paper, model bets${X.stopped ? ", test stopped " + X.stopped.slice(5).replace("-", "/") : ""}): would have sold <b>${X.sold}</b> of ${X.bets}${X.sold ? ` (${X.soldWouldWin} of them went on to win)` : ""}. Hold to the end <b class="${X.hold >= 0 ? "up" : "down"}">${usd(X.hold)}</b> vs sell early <b class="${X.withExits >= 0 ? "up" : "down"}">${usd(X.withExits)}</b> (${usd(X.diff)}).</div>`;
 }
 function paperHtml() {
   if (S.product !== "BTC-USD") return "";
@@ -1047,7 +1054,8 @@ function paperHtml() {
     return `<div style="padding-left:10px">${lbl}: <b>${x.bets}</b> bets, won ${x.wins} (${Math.round(x.wins / x.bets * 100)}%), <b class="${(x.flat ? x.pnl : x.ret) >= 0 ? "up" : "down"}">${x.flat ? usd(x.pnl) + " (" + pc(x.roi) + " of money staked)" : pc(x.ret)}</b>, worst drop −${(x.maxDD * 100).toFixed(1)}%</div>`;
   };
   const names = { t300: "5 min before", t180: "3 min before", t120: "2 min before", t60: "1 min before", "p<30": "paid under 30¢", "p30-70": "paid 30–70¢", "p>70": "paid over 70¢" };
-  const bd = (P.breakdown || []).map(r => `<tr><td>${names[r.key] || r.key}</td><td>${r.bets}</td><td>${Math.round(r.wins / r.bets * 100)}%</td><td class="${r.pnl >= 0 ? "up" : "down"}">${usd(r.pnl)}</td></tr>`).join("");
+  const nm = k => names[k] || k.split(" ").map(x => names[x] || x).join(" · ");
+  const bd = (P.breakdown || []).map(r => `<tr><td>${nm(r.key)}</td><td>${r.bets}</td><td>${Math.round(r.wins / r.bets * 100)}%</td><td class="${r.pnl >= 0 ? "up" : "down"}">${usd(r.pnl)}</td></tr>`).join("");
   const days = P.daily || [], best = days.length ? Math.max(...days.map(d => d.pnl)) : 0, worst = days.length ? Math.min(...days.map(d => d.pnl)) : 0;
   const dd = days.slice(0, 14).map(d => `<tr><td>${d.day.slice(5)}${days.length > 1 && d.pnl === best ? " ★ best" : days.length > 1 && d.pnl === worst ? " ▼ worst" : ""}</td><td>${d.bets}</td><td>${Math.round(d.wins / d.bets * 100)}%</td><td class="${d.pnl >= 0 ? "up" : "down"}">${usd(d.pnl)}</td></tr>`).join("");
   let diag;
@@ -1674,7 +1682,7 @@ setInterval(pollQuote, 2000);
 const DK = { open: false, log: [], logAt: 0, resAt: 0 };
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const usd2 = x => x == null ? "—" : (x < 0 ? "−$" : "$") + Math.abs(x).toFixed(2), sgn2 = x => (x >= 0 ? "+" : "−") + "$" + Math.abs(x || 0).toFixed(2);
-const KIND_COL = { BET: "#3ddc97", PAPER: "#b49cff", CANDLE: "#e8a35f", SKIP: "#6aa8ff", HOLD: "#f2c057", MISS: "#9aaba4", SETTLE: "#f2c057", ERROR: "#ff8295", APP: "#5fd4e8", DAILY: "#c9a0ff" };
+const KIND_COL = { BET: "#3ddc97", PAPER: "#b49cff", CANDLE: "#e8a35f", SKIP: "#6aa8ff", HOLD: "#f2c057", MISS: "#9aaba4", SETTLE: "#f2c057", ERROR: "#ff8295", ALERT: "#ff8295", APP: "#5fd4e8", DAILY: "#c9a0ff" };
 async function loadDeskLog() { DK.logAt = Date.now(); try { DK.log = (await relayGet("/desklog")).log || []; } catch {} }
 function openDesk() {
   DK.open = true; $("desk").hidden = false; document.body.classList.remove("settings");
@@ -1713,6 +1721,7 @@ function renderDesk() {
   // header
   const running = L && L.on && L.hasKey && !L.halted && !L.gate;
   $("dkSub").innerHTML = `<span style="color:${running ? "#3ddc97" : "#f2c057"}">●</span> ${running ? "live" : L && L.halted ? "stopped" : L && L.on ? "paused" : "paper only"} · Kalshi KXBTC15M · ${esc((L && L.strategyLabel) || "settle model")} · ${L && L.horizons ? L.horizons.map(h => h / 60 + "-min").join(", ") : "5-min"} checkpoint`;
+  const blk = liveBlocked(L); $("dkSub").innerHTML += blk ? ` · <span style="color:#ff8295">⚠ couldn't bet: ${esc(blk)}</span>` : "";
   $("dkPot").textContent = L ? usd2(L.equity) : "—";
   $("dkPotSub").innerHTML = L ? `<span style="color:${(L.realized || 0) >= 0 ? "#3ddc97" : "#ff8295"}">${sgn2(L.realized)}</span> from ${usd2(L.budget)} · ${L.filledBets || 0} filled · <span style="color:#3ddc97">${L.wins || 0}W</span>/<span style="color:#ff8295">${(L.filledBets || 0) - (L.wins || 0)}L</span>` : "connect your relay to see the bot";
   // round

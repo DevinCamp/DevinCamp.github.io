@@ -322,3 +322,38 @@ console.log("live error-line tests passed");
   assert.equal(posts()[0].body.count, String(Math.floor(1.3 / (0.58 + fee(0.58)))), "sized to the crypto shard's money, not the $49 total");
 }
 console.log("live shard tests passed");
+
+// ---- "couldn't bet" alerts: pushed once per reason per 6 h; never for your own Stop or an ordinary skip
+{
+  const withPush = env => { const [r, m] = mk(env); const sent = []; r.subs = new Map([["sub:a", { sub: {} }]]);
+    r.push = async (rec, msg) => { sent.push(msg); return { status: 201 }; }; return [r, m, sent]; };
+  const lowShard = { balanceJson: { balance: 4926, balance_breakdown: [{ exchange_index: 0, balance: "49.20" }, { exchange_index: 2, balance: "0.06" }] } };
+  let [ra, ma, sent] = withPush(liveEnv); globalThis.fetch = kalshi(lowShard);
+  await ra.checkpoints("BTC-USD", cl - 300);
+  assert.equal(sent.length, 1, "pushed"); assert.match(sent[0].body, /only \$0\.06 on Kalshi's crypto shard/); assert.equal(ma.get("live").alert.key, "shard");
+  assert(ma.get("live").lastSkipAt > 0); assert.equal(ma.get("desklog").filter(e => e.kind === "ALERT").length, 1);
+  const st2 = ma.get("live"); st2.orders = []; ma.set("live", st2);            // next window, same problem: no second push within 6 h
+  ra.cpDone = null; await ra.checkpoints("BTC-USD", cl - 300); assert.equal(ma.get("desklog").filter(e => e.kind === "HOLD").length, 2, "checked again");
+  assert.equal(sent.length, 1, "same reason within 6 h: no repeat");
+  const st3 = ma.get("live"); st3.orders = []; st3.alert.at -= 7 * 3600; ma.set("live", st3);
+  ra.cpDone = null; await ra.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 2, "repeats after 6 h");
+  // an order that goes through clears the stale skip reason
+  [ra, ma, sent] = withPush(liveEnv); ma.set("live", { orders: [], lastSkip: "only $0.06 on Kalshi's crypto shard", lastSkipAt: 1 }); globalThis.fetch = kalshi();
+  await ra.checkpoints("BTC-USD", cl - 300); assert.equal(posts().length > 0, true); assert.equal(ma.get("live").lastSkip, ""); assert.equal(sent.length, 0);
+  // your own Stop: no alert
+  [ra, ma, sent] = withPush(liveEnv); ma.set("live", { halted: true, haltReason: "stopped from the app", orders: [] }); globalThis.fetch = kalshi();
+  await ra.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 0); assert.match(ma.get("live").lastSkip, /stopped/);
+  // a rejected order alerts
+  [ra, ma, sent] = withPush(liveEnv); globalThis.fetch = kalshi({ order: new Response('{"error":"bad"}', { status: 400 }) });
+  await ra.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 1); assert.match(sent[0].body, /order rejected/);
+  // LIVE_ALERTS=off: none; and a push failure never breaks trading
+  [ra, ma, sent] = withPush({ ...liveEnv, LIVE_ALERTS: "off" }); globalThis.fetch = kalshi(lowShard);
+  await ra.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 0);
+  [ra, ma] = mk(liveEnv); ra.getSubs = async () => { throw new Error("no storage.list"); }; globalThis.fetch = kalshi(lowShard);
+  await ra.checkpoints("BTC-USD", cl - 300); assert.match(ma.get("live").alert.err, /no storage/); assert.equal(ma.get("live").lastErr || "", "", "trading state untouched");
+  // a retired strategy can't be the live strategy
+  assert.equal(mk({ ...liveEnv, LIVE_STRATEGY: "hammer" })[0].liveConfig().strategy, "model");
+  assert.equal(mk({ ...liveEnv, LIVE_STRATEGY: "kbook" })[0].liveConfig().strategy, "model");
+  assert.equal(mk({ ...liveEnv, LIVE_STRATEGY: "underdog" })[0].liveConfig().strategy, "underdog", "an active paper strategy can still be chosen by the Secret");
+}
+console.log("live alert tests passed");
