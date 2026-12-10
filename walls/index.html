@@ -1008,6 +1008,9 @@ function liveHtml() {
     (L.on || (L.orders || []).length ? `<div>Pot ${usd(L.equity)} of a ${usd(L.budget)} budget (${sgn(L.realized || 0)} so far, ${sgn(L.todayPnl || 0)} today)` +
       (L.openCost ? ` · ${usd(L.openCost)} in open bets` : "") + (L.balance != null ? ` · Kalshi balance ${usd(L.balance)}` + (L.shardBalance != null ? `, ${usd(L.shardBalance)} of it on the crypto shard the bot trades from` : "") : "") +
       (L.filledBets ? ` · ${L.filledBets} filled bets, ${L.wins} won` : "") + `</div>` : "") +
+    (L.ladder && L.ladder.on ? `<div style="font-size:12px">Bet size: <b>${L.ladder.mult}×</b> (${usd(L.flatStake)} a bet, ${usd(L.budget)} pot). ` +
+      (L.ladder.next ? `Steps up to ${L.ladder.next.mult}× after ${L.ladder.next.bets}+ settled live bets that beat break-even with a luck-check score of ${L.ladder.needZ}+; now ${L.ladder.bets} bets, score ${L.ladder.z != null ? L.ladder.z : "—"}.` : `Top step; drops back to 1× if the luck-check score falls under ${L.ladder.needZ}.`) +
+      (L.ladder.mult > 1 && L.shardBalance != null && L.shardBalance < L.budget ? ` <span class="down">Only ${usd(L.shardBalance)} is on the crypto shard; add up to ${usd(L.budget - L.shardBalance)} for full-size bets.</span>` : "") + `</div>` : "") +
     (L.on && L.hasKey && L.shardBalance != null && L.shardBalance < 2 ? `<div class="down">Only ${usd(L.shardBalance)} is on Kalshi's crypto shard, so the bot can't place bets. Kalshi only moves money between shards automatically for orders placed in its own app. To fund the bot, move money to the Crypto exchange index at kalshi.com/account/exchange-indexes.</div>` : "") +
     (L.lastErr ? `<div class="down" style="font-size:11px">Last error${L.lastErrAt ? " (" + tf.format(new Date(L.lastErrAt * 1000)) + ")" : ""}: ${L.lastErr.replace(/</g, "&lt;")}</div>` : "") +
     (L.balErr ? `<div class="down" style="font-size:11px">Balance: ${L.balErr.replace(/</g, "&lt;")}</div>` : "") +
@@ -1743,7 +1746,7 @@ function renderDesk() {
     ["σ", "SETTLE MODEL", p == null ? "warming up" : `odds ${p >= 0.5 ? "UP " + Math.round(p * 100) : "DOWN " + Math.round((1 - p) * 100)}%`, "#b49cff", "#241d3a"],
     ["¢", "LIVE BOOK", st.trN ? `${(st.trBook / st.trN * 100).toFixed(1)}¢ vs ${st.trN} real trades` : "Kalshi order book", "#3ddc97", "#123326"],
     ["!", "RISK GATE", L ? (L.halted ? "stopped" : L.gate || "clear") : "—", L && (L.halted || L.gate) ? "#ff8295" : "#3ddc97", L && (L.halted || L.gate) ? "#3a1820" : "#123326"],
-    ["÷", "SIZER", `${L && L.flatStake != null ? "$" + L.flatStake + " flat · " : ""}${L && L.targetWin ? "underdogs → $" + L.targetWin + " win · " : ""}half-Kelly · max ${Math.round(((L && L.maxStake) || 0.1) * 100)}% of pot`, "#b49cff", "#241d3a"],
+    ["÷", "SIZER", `${L && L.ladder && L.ladder.on ? L.ladder.mult + "× step · " : ""}${L && L.flatStake != null ? "$" + L.flatStake + " flat · " : ""}${L && L.targetWin ? "underdogs → $" + L.targetWin + " win · " : ""}half-Kelly · max ${Math.round(((L && L.maxStake) || 0.1) * 100)}% of pot`, "#b49cff", "#241d3a"],
     ["↯", "EXECUTOR", "fill-or-cancel · ask + 1¢", "#3ddc97", "#123326"],
     ["◎", "SETTLER", L ? `${L.filledBets || 0} settled · ${L.wins || 0} won` : "Kalshi results + fees", "#f2c057", "#3a2f12"],
     ["▮", "CANDLES", P && P.strategies ? `${P.strategies.length - 1} strategies on paper · live: ${(L && L.strategyLabel) || "settle model"}` : "1-min candle patterns", "#e8a35f", "#3a2814"]];

@@ -206,6 +206,7 @@ export class Relay extends DurableObject {
       flatStake: Math.max(0, n(e.LIVE_FLAT_STAKE, LIVE_FLAT_STAKE)),   // $ per bet at most; the % cap and half Kelly still apply on top
       targetWin: Math.max(0, n(e.LIVE_TARGET_WIN, LIVE_TARGET_WIN)),   // underdog bets: enough contracts to win this many $ (0 = off)
       bigMax: Math.min(LIVE_BIG_MAX_HARD, Math.max(0, n(e.LIVE_BIG_MAX, LIVE_BIG_MAX))),   // ...only if that costs at most this share of the pot
+      ladder: String(e.LIVE_LADDER || "").toLowerCase() !== "off",   // earn-your-size ladder (Devin, Dec 10); LIVE_LADDER=off keeps 1x
       strategy: activeStrats().includes(String(e.LIVE_STRATEGY || "").trim()) ? String(e.LIVE_STRATEGY).trim() : "model" };   // a retired strategy never trades
   }
   async liveState() { return (await this.ctx.storage.get("live")) || { halted: false, orders: [] }; }
@@ -232,10 +233,10 @@ export class Relay extends DurableObject {
     catch (e) { if (/HTTP 429/.test(String(e.message))) this.balBackoff = now + 60000; if (c && now - c.at < 600000) return c.value; throw e; }
   }
   async liveMaybeTrade(close, T, q, quote, dOverride, strategy = "model") {
-    const cfg = this.liveConfig();
-    if (!cfg.on || !cfg.hasKey || !cfg.horizons.includes(T) || !quote.ticker) return;
+    const base = this.liveConfig();
+    if (!base.on || !base.hasKey || !base.horizons.includes(T) || !quote.ticker) return;
     const d = dOverride !== undefined ? dOverride : paperDecide(q, quote.bid, quote.ask, quote.askSize, quote.bidSize); if (!d) return;
-    const st = await this.liveState();
+    const st = await this.liveState(), cfg = withLadder(base, st);   // stake and pot step up only on a proven live record
     if (st.orders.some(o => o.close === close)) return;                                   // one order per window
     const hold = (why, alertKey) => this.liveHold(st, d, why, alertKey);
     const block = liveGate(st, cfg, Date.now()); if (block) return hold(block, /^stopped/.test(block) ? null : "gate:" + block.split(/[ (:$]/)[0]);   // your own Stop: no alert
@@ -389,12 +390,12 @@ export class Relay extends DurableObject {
   }
   async liveReport() {
     try { await this.liveSettle(); } catch (e) { const s2 = await this.liveState(); s2.lastErr = "settle: " + String(e.message || e).slice(0, 160); s2.lastErrAt = Math.floor(Date.now() / 1000); await this.ctx.storage.put("live", s2); }
-    const cfg = this.liveConfig(), st = await this.liveState(), acct = liveAccount(st, cfg);
+    const st = await this.liveState(), cfg = withLadder(this.liveConfig(), st), acct = liveAccount(st, cfg);
     let balance = null, balErr = "";
     let shard = null;
     if (cfg.hasKey) { try { const b = await this.liveBalance(); balance = b.total; shard = b.shards && b.shards[CRYPTO_SHARD] != null ? b.shards[CRYPTO_SHARD] : null; } catch (e) { balErr = String(e.message || e).slice(0, 160); } }
     return { on: cfg.on, hasKey: cfg.hasKey, halted: !!st.halted, haltReason: st.haltReason || "", gate: liveGate(st, cfg, Date.now()),
-      budget: cfg.budget, maxStake: cfg.maxStake, dailyLoss: cfg.dailyLoss, floor: cfg.floor, horizons: cfg.horizons, strategy: cfg.strategy, limitCents: cfg.limitCents, flatStake: cfg.flatStake, targetWin: cfg.targetWin, bigMax: cfg.bigMax,
+      budget: cfg.budget, maxStake: cfg.maxStake, dailyLoss: cfg.dailyLoss, floor: cfg.floor, horizons: cfg.horizons, strategy: cfg.strategy, limitCents: cfg.limitCents, flatStake: cfg.flatStake, targetWin: cfg.targetWin, bigMax: cfg.bigMax, ladder: cfg.ladder,
       strategyLabel: cfg.strategy === "model" ? "settle model" : CANDLE_STRATS[cfg.strategy].label, ...acct, balance, shardBalance: shard, shardIndex: CRYPTO_SHARD, balErr,
       lastErr: st.lastErr || "", lastErrAt: st.lastErrAt || 0, lastSkip: st.lastSkip || "", lastSkipAt: st.lastSkipAt || 0, alert: st.alert || null, orders: st.orders.slice(-300).reverse() };
   }
@@ -794,7 +795,7 @@ function lastTrade(j) {
 }
 let LIVE_RETRY_MS = 1000;
 const LIVE_ALERT_GAP_S = 6 * 3600;   // the same "couldn't bet" alert at most every 6 h
-const RELAY_VERSION = "2026-12-10.calib";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-10.ladder";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -1054,6 +1055,33 @@ function liveLimit(d, cents) {
 // most wrong (paper: half Kelly at a 10% cap lost 78% while flat bets were up), so the stake is a small fixed amount, and the
 // % cap and half Kelly can only make it smaller.
 const LIVE_FLAT_STAKE = 1;
+// Earn-your-size ladder (Devin chose it, Dec 10). The flat stake and the pot (LIVE_BUDGET) are multiplied by a step that
+// the live bot earns with its OWN real fills for the strategy it is trading now: 3x once 100+ settled bets beat their
+// break-even with z >= 2, 5x at 200+. Nothing is remembered: the moment z drops under 2 it is back to 1x. Everything else
+// that scales with the pot (10% per-bet cap, 20% daily loss stop) scales with it; the floor, order cap, price limit and
+// underdog $ target do not. Hard-coded on purpose: no Secret can raise the steps. LIVE_LADDER=off pins it at 1x.
+const LIVE_LADDER = [{ bets: 200, mult: 5 }, { bets: 100, mult: 3 }], LIVE_LADDER_Z = 2;
+function liveRecord(orders, strategy) {   // settled, filled live bets of one strategy: count, wins, break-even, z (same formula as luckCheck)
+  let n = 0, w = 0, cost = 0;
+  for (const o of orders || []) {
+    if (o.out == null || !(o.filled > 0) || (o.strategy || "model") !== strategy) continue;
+    const px = o.avg != null ? o.avg : o.limit, fee = o.feeTotal != null ? o.feeTotal / o.filled : o.feeEach != null ? o.feeEach : kalshiFee(px);
+    n++; if ((o.side === "yes") === (o.out === "up")) w++; cost += px + fee;
+  }
+  if (!n) return { bets: 0, wins: 0, breakEven: null, z: null };
+  const wr = w / n, be = cost / n, se = Math.sqrt(Math.max(wr * (1 - wr), be * (1 - be)) / n);
+  return { bets: n, wins: w, breakEven: +be.toFixed(3), z: +(se > 0 ? (wr - be) / se : 0).toFixed(2) };
+}
+function liveLadder(orders, strategy, on = true) {
+  const r = liveRecord(orders, strategy);
+  const step = on && r.z != null && r.z >= LIVE_LADDER_Z ? LIVE_LADDER.find(s => r.bets >= s.bets) : null;
+  const next = [...LIVE_LADDER].reverse().find(s => !step || s.mult > step.mult) || null;
+  return { on, mult: step ? step.mult : 1, ...r, needZ: LIVE_LADDER_Z, next: next ? { bets: next.bets, mult: next.mult } : null };
+}
+function withLadder(cfg, st) {
+  const L = liveLadder(st && st.orders, cfg.strategy, cfg.ladder !== false);
+  return { ...cfg, ladder: L, baseBudget: cfg.budget, baseFlat: cfg.flatStake, budget: +(cfg.budget * L.mult).toFixed(2), flatStake: +(cfg.flatStake * L.mult).toFixed(2) };
+}
 // Underdog bets (Devin's ask, Dec 3): when a win of LIVE_TARGET_WIN ($7) can be bought for at most LIVE_BIG_MAX (10%, hard max
 // 20%) of the pot, buy enough contracts for that win. This only happens on cheap contracts (under ~28c at a $28 pot); favorites stay on
 // the flat stake. It skips the half-Kelly limit, so it is a deliberate loosening of the per-bet cap (see CLAUDE.md).
@@ -1131,7 +1159,7 @@ function liveOrderResult(res, side) { // V2 create-order response -> our order r
   return { orderId: res.order_id || null, filled, status: filled > 0 ? (rem > 0 ? "partly filled" : "filled") : "not filled",
     ...(avgYes != null && filled > 0 ? { avg: +(side === "yes" ? avgYes : 1 - avgYes).toFixed(4) } : {}), ...(fee != null && filled > 0 ? { feeEach: fee } : {}) };
 }
-export { activeStrats, paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
+export { liveRecord, liveLadder, withLadder, LIVE_LADDER, activeStrats, paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
 export async function fetchBook(coin) {
   if (Date.now() >= cbBackoff.until) {
     try {
