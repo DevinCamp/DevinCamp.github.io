@@ -33,9 +33,10 @@ const log = mem => mem.get("desklog") || [];
 let [r, mem] = mk(env, 100060); globalThis.fetch = kalshi();
 await r.checkpoints("BTC-USD", cl - 300);
 let l = log(mem);
-assert.deepEqual(l.map(x => x.kind), ["PAPER", "BET"], JSON.stringify(l));
+assert.deepEqual(l.map(x => x.kind), ["PAPER", "CANDLE", "BET"], JSON.stringify(l));   // CANDLE: the calib paper strategy (Dec 10)
 assert.match(l[0].what, /^YES @ 58¢ · 5-min check$/); assert.match(l[0].why, /model \d+% vs market 58¢ · edge \+\d+\.\d pts/);
-assert.match(l[1].what, /^YES ×4 @ 58¢$/); assert.match(l[1].why, /real money/);
+assert.match(l[1].what, /^model, shrunk to the market: UP @ 58¢/);
+assert.match(l[2].what, /^YES ×4 @ 58¢$/); assert.match(l[2].why, /real money/);
 
 // at the target vs a 50c market: no edge -> SKIP with the best edge and the threshold
 [r, mem] = mk(env, 100000); globalThis.fetch = kalshi({ bid: "0.4900", noBid: "0.4900" });
@@ -51,7 +52,7 @@ assert.deepEqual(log(mem).map(x => [x.kind, x.why]), [["SKIP", "index history ha
 // stopped from the app: the live side logs a HOLD with the reason
 [r, mem] = mk(env, 100060); mem.set("live", { halted: true, haltReason: "stopped from the app", orders: [] }); globalThis.fetch = kalshi();
 await r.checkpoints("BTC-USD", cl - 300);
-assert.deepEqual(log(mem).map(x => x.kind), ["PAPER", "HOLD"]); assert.match(log(mem)[1].why, /stopped from the app/);
+assert.deepEqual(log(mem).map(x => x.kind), ["PAPER", "CANDLE", "HOLD"]); assert.match(log(mem)[2].why, /stopped from the app/);
 
 // settlement of the bot's order is logged with P&L
 [r, mem] = mk(env, 100060); globalThis.fetch = kalshi(); await r.checkpoints("BTC-USD", cl - 300);

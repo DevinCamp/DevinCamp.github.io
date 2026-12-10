@@ -794,7 +794,7 @@ function lastTrade(j) {
 }
 let LIVE_RETRY_MS = 1000;
 const LIVE_ALERT_GAP_S = 6 * 3600;   // the same "couldn't bet" alert at most every 6 h
-const RELAY_VERSION = "2026-12-06.alerts";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-10.calib";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -877,6 +877,21 @@ CANDLE_STRATS.underdog = { label: "5-min underdogs", about: "the model's own bet
   decide: (p, quote, x) => { if (!x || x.T !== 300) return null;
     const d = paperDecide(p, quote.bid, quote.ask, quote.askSize, quote.bidSize); if (!d || d.price > UNDERDOG_MAX) return null;
     return { sig: { dir: d.side === "yes" ? 1 : -1, why: `model's own ${d.side === "yes" ? "UP" : "DOWN"} bet at ${Math.round(d.price * 100)}¢` }, p, d }; } };
+// Paper only (Dec 10): two fixes the live record suggests, both at the 5-min check only (what the live bot trades).
+// calib: live, the model claimed +7 pts of edge on average and got about +1.7 (57 of 94 won vs a 58.9% break-even), so it is
+// overconfident where it disagrees with the market. Move its odds CALIB_W of the way to the book mid first, then ask for the usual edge.
+// nocoin: the model's own bet, but not at 30-70c, where paper (34 of 81, -$405) and live (8 of 18) both lost.
+const CALIB_W = 0.5, COIN_LO = 0.30, COIN_HI = 0.70;
+const modelBet = (q, quote, why) => { const d = paperDecide(q, quote.bid, quote.ask, quote.askSize, quote.bidSize); if (!d) return null;
+  return { sig: { dir: d.side === "yes" ? 1 : -1, why: why(d) }, p: q, d }; };
+CANDLE_STRATS.calib = { label: "model, shrunk to the market", about: "the model's odds moved halfway to Kalshi's book price before looking for the 3-pt edge (5-min check only)",
+  decide: (p, quote, x) => { if (!x || x.T !== 300 || quote.bid == null || quote.ask == null) return null;
+    const mid = (quote.bid + quote.ask) / 2, q = mid + CALIB_W * (p - mid);
+    return modelBet(q, quote, () => `model shrunk halfway to the book (${fmtPct(mid)})`); } };
+CANDLE_STRATS.nocoin = { label: "model, no coin flips", about: "the model's own bet at the 5-min check, skipped when it costs 30–70¢",
+  decide: (p, quote, x) => { if (!x || x.T !== 300) return null;
+    const r = modelBet(p, quote, d => `model's own ${d.side === "yes" ? "UP" : "DOWN"} bet at ${Math.round(d.price * 100)}¢`);
+    return r && (r.d.price < COIN_LO || r.d.price > COIN_HI) ? r : null; } };
 const activeStrats = () => Object.keys(CANDLE_STRATS).filter(n => !CANDLE_STRATS[n].retired);   // Kalshi: 65/35 split of resting size; Coinbase: 60/40 buyers vs sellers
 const CANDLE_TILT = 0.08;                   // a signal moves the model's odds 8 points its way
 // A strategy bets only when it has a signal AND, after tilting the model's odds its way, its side has the usual 3-pt edge.

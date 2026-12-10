@@ -90,7 +90,7 @@ const past = Math.floor(Date.now() / 1000 / 900) * 900 - 900, b0 = mem.get("cpap
 globalThis.fetch = kalshi({ settledClose: past });
 const rep = await rr.paperReport();
 const mrow = rep.strategies.find(x => x.name === "momentum"); assert.equal(mrow.bets, 1); assert.equal(mrow.wins, 1); assert(mrow.pnl > 0);
-assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 9); assert.equal(rep.liveStrategy, "model");
+assert.equal(rep.strategies[0].name, "model"); assert.equal(rep.strategies.length, 11); assert.equal(rep.liveStrategy, "model");
 assert.equal(mrow.verdict, "too few", "1 bet is too few to judge"); assert(mrow.breakEven > 0 && mrow.breakEven < 1);
 assert.equal(rep.strategies[0].baseline, true); assert.equal(rep.strategies[0].verdict, "no bets");
 
@@ -152,4 +152,19 @@ assert.equal(dailyStandings({ hammer: sets.hammer }, "2026-11-25").title, "Paper
   assert.equal(candleDecide("underdog", [], 0.8, { bid: 0.55, ask: 0.57 }, { T: 300 }), null, "58c is not an underdog");
   assert.equal(candleDecide("underdog", [], 0.22, q, { T: 300 }), null, "no edge, no bet");
   const dn = candleDecide("underdog", [], 0.6, { bid: 0.78, ask: 0.8 }, { T: 300 }); assert.equal(dn.d.side, "no"); assert(dn.d.price <= 0.30, "buys Down at 23c"); }
+// ---- Dec 10: calib (model shrunk halfway to the book mid) and nocoin (model's bet, not at 30-70c), 5-min check only
+{ const { activeStrats } = M; const act = activeStrats(); assert(act.includes("calib") && act.includes("nocoin"));
+  const q = { bid: 0.5, ask: 0.52, askSize: 50, bidSize: 50 };
+  // model 60% vs mid 51%: the raw model would buy Up at 53c (+5.3 pts), shrunk to 55.5% it has no 3-pt edge
+  assert.equal(candleDecide("calib", [], 0.6, q, { T: 300 }), null, "a 9-pt disagreement is not enough once shrunk");
+  const c = candleDecide("calib", [], 0.7, q, { T: 300 }); assert.equal(c.d.side, "yes"); assert(Math.abs(c.p - 0.605) < 1e-9, "70% shrunk halfway to 51% = 60.5%");
+  assert(c.d.edge >= 0.03 && c.d.q === 0.605, "the edge is judged on the shrunk odds");
+  assert.equal(candleDecide("calib", [], 0.7, q, { T: 180 }), null, "5-min check only");
+  assert.equal(candleDecide("calib", [], 0.7, { bid: null, ask: 0.52 }, { T: 300 }), null, "needs both sides of the book");
+  const dn = candleDecide("calib", [], 0.2, q, { T: 300 }); assert.equal(dn.d.side, "no");
+  assert.equal(candleDecide("nocoin", [], 0.7, q, { T: 300 }), null, "a 53c bet is a coin flip: skip");
+  const fav = candleDecide("nocoin", [], 0.92, { bid: 0.8, ask: 0.82 }, { T: 300 }); assert.equal(fav.d.side, "yes"); assert(fav.d.price > 0.7);
+  const dog = candleDecide("nocoin", [], 0.4, { bid: 0.2, ask: 0.22 }, { T: 300 }); assert.equal(dog.d.side, "yes"); assert(dog.d.price < 0.3);
+  assert.equal(candleDecide("nocoin", [], 0.92, { bid: 0.8, ask: 0.82 }, { T: 120 }), null, "5-min check only");
+  assert.equal(candleDecide("nocoin", [], 0.83, { bid: 0.8, ask: 0.82 }, { T: 300 }), null, "no edge, no bet"); }
 console.log("candle strategy tests passed");
