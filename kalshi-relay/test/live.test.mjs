@@ -356,4 +356,31 @@ console.log("live shard tests passed");
   assert.equal(mk({ ...liveEnv, LIVE_STRATEGY: "kbook" })[0].liveConfig().strategy, "model");
   assert.equal(mk({ ...liveEnv, LIVE_STRATEGY: "underdog" })[0].liveConfig().strategy, "underdog", "an active paper strategy can still be chosen by the Secret");
 }
+// ---- earn-your-size ladder (Devin, Dec 10): 3x stake and pot at 100+ live bets with z >= 2, 5x at 200+, else 1x
+{ const { liveRecord, liveLadder, withLadder } = M;
+  const day0 = Math.floor(Date.now() / 1000 / 86400) * 86400 - 3 * 86400;   // settled days ago: no effect on today's loss stop
+  const book = (n, wins, extra = {}) => Array.from({ length: n }, (_, i) => ({ close: day0 - i * 900, side: "yes", out: i < wins ? "up" : "down",
+    at: day0 - i * 900 - 300, filled: 1, avg: 0.58, feeEach: 0.0171, status: "filled", strategy: "model", won: i < wins, pnl: i < wins ? 0.40 : -0.60, ...extra }));
+  const r0 = liveRecord(book(100, 60), "model"); assert.equal(r0.bets, 100); assert.equal(r0.wins, 60); assert.equal(r0.breakEven, 0.597);
+  assert(r0.z < 2, "60% vs a 59.7% break-even is luck"); assert.equal(liveLadder(book(100, 60), "model").mult, 1);
+  assert.equal(liveLadder(book(99, 90), "model").mult, 1, "99 bets: too few, however good");
+  assert.equal(liveLadder(book(100, 75), "model").mult, 3, "100 bets, 75% vs 59.7%: z > 2 -> 3x");
+  assert.equal(liveLadder(book(199, 150), "model").mult, 3); assert.equal(liveLadder(book(200, 150), "model").mult, 5, "200 bets -> 5x");
+  assert.equal(liveLadder(book(250, 150), "model").mult, 1, "slips under z 2 -> straight back to 1x, nothing remembered");
+  assert.equal(liveLadder(book(200, 150), "model", false).mult, 1, "LIVE_LADDER=off pins 1x");
+  assert.equal(liveLadder(book(200, 150, { strategy: "calib" }), "model").mult, 1, "another strategy's record doesn't count");
+  assert.equal(liveLadder(book(200, 150), "calib").mult, 1, "a newly chosen strategy starts at 1x");
+  assert.equal(liveLadder([...book(100, 75), ...book(50, 50, { filled: 0 }), ...book(50, 50, { out: null })], "model").bets, 100, "only settled, filled bets count");
+  assert.deepEqual(liveLadder(book(100, 60), "model").next, { bets: 100, mult: 3 }); assert.deepEqual(liveLadder(book(100, 75), "model").next, { bets: 200, mult: 5 });
+  assert.equal(liveLadder(book(200, 150), "model").next, null);
+  const c = withLadder({ budget: 25, flatStake: 1, strategy: "model", ladder: true, floor: 10, maxStake: 0.1, dailyLoss: 0.2 }, { orders: book(100, 75) });
+  assert.deepEqual([c.budget, c.flatStake, c.floor, c.maxStake, c.dailyLoss], [75, 3, 10, 0.1, 0.2], "pot and flat stake x3; floor and % caps unchanged");
+  // full flow: the same 58c bet is 1 contract at $1, 5 at $3, back to 1 when the ladder is off
+  const env1 = { ...liveEnv }; delete env1.LIVE_FLAT_STAKE;
+  for (const [env, seed, want] of [[env1, book(100, 60), 1], [env1, book(100, 75), Math.floor(3 / (0.58 + fee(0.58)))], [{ ...env1, LIVE_LADDER: "off" }, book(100, 75), 1]]) {
+    const [rl, ml] = mk(env); ml.set("live", { halted: false, orders: seed }); calls = []; globalThis.fetch = kalshi();
+    await rl.checkpoints("BTC-USD", cl - 300);
+    assert.equal(posts().length, 1); assert.equal(posts()[0].body.count, String(want), `ladder ${env.LIVE_LADDER || "on"}: ${want} contracts`); }
+  const [rr2, mm2] = mk(env1); mm2.set("live", { halted: false, orders: book(100, 75) }); globalThis.fetch = kalshi();
+  const rep = await rr2.liveReport(); assert.equal(rep.budget, 75); assert.equal(rep.flatStake, 3); assert.equal(rep.ladder.mult, 3); assert.equal(rep.ladder.bets, 100); }
 console.log("live alert tests passed");
