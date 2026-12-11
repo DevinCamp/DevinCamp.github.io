@@ -461,6 +461,7 @@
     <label><input id="line" type="checkbox" checked> Line chart</label>
     <label><input id="heat" type="checkbox" checked> Heatmap</label>
     <label><input id="showBook" type="checkbox" checked> Order book</label>
+    <label title="Buyer share of Coinbase trades (last 60 s) as a line under the chart, with the BUY / SELL lines and the call"><input id="showFlow" type="checkbox" checked> Flow line</label>
     <button id="resBtn" type="button">📊 15-min results…</button>
     <button id="alertBtn" type="button">🔔 Alerts…</button>
     <button id="relayBtn" type="button">Kalshi official feed…</button>
@@ -570,7 +571,7 @@ const S = {
   product: "BTC-USD", tf: 60, sens: 4, heat: true, line: true,
   bids: new Map(), asks: new Map(), bookReady: false, bookDirty: true,
   candles: [], last: null, cb: [], ix: [], cbLast: null, src: "coinbase",
-  ws: null, gen: 0, small: false, showBook: true, depthW: 0,
+  ws: null, gen: 0, small: false, showBook: true, showFlow: true, depthW: 0,
   // view (T = target, plain = displayed; displayed eases toward target every frame)
   v: { center: null, range: 0.01, rangeT: 0.01, cw: 9, cwT: 9, off: 0, offT: 0, last: null },
   calc: null,              // latest bucketed book, walls, totals (recomputed ~12x/sec)
@@ -626,7 +627,9 @@ async function loadTradeCandles(gen, tf) {
       url = `https://api.exchange.coinbase.com/products/${S.product}/trades?limit=1000&after=${oldest}`;
       if (gen !== S.gen || tf !== S.tf) return;
     }
-    if (gen !== S.gen || tf !== S.tf || !trades.length) return;
+    if (gen !== S.gen || !trades.length) return;
+    flowBackfill(trades);
+    if (tf !== S.tf) return;
     const m = new Map();
     for (const tr of trades.sort((a, b) => a.trade_id - b.trade_id)) {
       const t = Math.floor(Date.parse(tr.time) / 1000 / tf) * tf, p = +tr.price, q = +tr.size;
@@ -945,10 +948,54 @@ function sigText(m) {
 // Coinbase book (at/above the ask = a buyer took it, at/below the bid = a seller hit it; in between, vs the mid,
 // then the tick rule), so it doesn't depend on which side Coinbase's `side` field reports. FLOW.agree / FLOW.n
 // counts how often that matches the feed's `side`, for checking in the console.
-const FLOW = { tr: [], topDirty: true, bb: null, ba: null, lastPx: null, lastDir: 1, since: 0, agree: 0, n: 0 };
+const FLOW = { topDirty: true, bb: null, ba: null, lastPx: null, lastDir: 1, since: 0, agree: 0, n: 0,
+  bk: new Map(),     // second -> [buy $, sell $, trades]: feeds the flow line under the chart (2 h)
+  ser: [],           // per second: { t, v: 60 s buyer share or null, call: the bar's call while the app was open }
+  calls: new Map() };
+const FLOW_LINE_S = 7200, FLOW_LINE_WIN = 60;
 const FLOW_KEEP = 300, CALL_EDGE = 0.03;            // 3 pts after fees: the same edge the bot needs (PAPER_MIN_EDGE)
 const CALL_FLOW = [0.60, 0.55], CALL_FLOW_MIN_USD = 50000;   // 60 s share, 5 min share agreeing, enough dollars traded
-function flowReset() { FLOW.tr = []; FLOW.since = 0; FLOW.lastPx = null; FLOW.topDirty = true; }
+function flowReset() { FLOW.since = 0; FLOW.lastPx = null; FLOW.topDirty = true; FLOW.bk.clear(); FLOW.ser = []; FLOW.calls.clear(); }
+function flowBucket(t, usd, d) {
+  const k = Math.floor(t); let b = FLOW.bk.get(k); if (!b) FLOW.bk.set(k, b = [0, 0, 0]);
+  b[d > 0 ? 0 : 1] += usd; b[2]++;
+}
+// History for the line: Coinbase Exchange REST trades report the MAKER side, so the taker (who crossed) is the other one.
+function flowBackfill(trades) {
+  const have = FLOW.bk.size ? Math.min(...FLOW.bk.keys()) : Infinity, cut = Date.now() / 1000 - FLOW_LINE_S;
+  for (const tr of trades) {
+    const t = Date.parse(tr.time) / 1000, p = +tr.price, q = +tr.size;
+    if (!(t >= cut) || t >= have || !(p > 0) || !(q > 0) || (tr.side !== "buy" && tr.side !== "sell")) continue;
+    flowBucket(t, p * q, tr.side === "sell" ? 1 : -1);
+  }
+  flowSeries();
+}
+async function flowHistory(gen) {        // when the 10 s candles aren't loading trades anyway
+  try {
+    let url = `https://api.exchange.coinbase.com/products/${S.product}/trades?limit=1000`, trades = [];
+    for (let page = 0; page < 3; page++) {
+      const r = await fetch(url); if (!r.ok) break;
+      const rows = await r.json(); if (!Array.isArray(rows) || !rows.length) break;
+      trades.push(...rows);
+      url = `https://api.exchange.coinbase.com/products/${S.product}/trades?limit=1000&after=${Math.min(...rows.map(x => x.trade_id))}`;
+    }
+    if (gen === S.gen && trades.length) flowBackfill(trades);
+  } catch (e) { console.warn("trade history for the flow line unavailable", e); }
+}
+function flowSeries() {                  // rolling 60 s buyer share for every second we have, rebuilt once a second
+  const now = Math.floor(Date.now() / 1000), cut = now - FLOW_LINE_S;
+  for (const k of FLOW.bk.keys()) if (k < cut) FLOW.bk.delete(k);
+  for (const k of FLOW.calls.keys()) if (k < cut) FLOW.calls.delete(k);
+  if (!FLOW.bk.size) { FLOW.ser = []; return; }
+  const t0 = Math.min(...FLOW.bk.keys()), out = [];
+  let b = 0, a = 0, n = 0;
+  for (let t = t0; t < now; t++) {
+    const add = FLOW.bk.get(t); if (add) { b += add[0]; a += add[1]; n += add[2]; }
+    const sub = FLOW.bk.get(t - FLOW_LINE_WIN); if (sub) { b -= sub[0]; a -= sub[1]; n -= sub[2]; }
+    out.push({ t, v: n >= 5 && b + a > 0 ? b / (b + a) : null, call: FLOW.calls.get(t) });
+  }
+  FLOW.ser = out;
+}
 function flowTop() {
   if (FLOW.topDirty) {
     let b = -Infinity, a = Infinity;
@@ -974,14 +1021,14 @@ function flowAdd(price, size, iso, side) {
   if (byQuote && (side === "BUY" || side === "SELL")) { FLOW.n++; if ((side === "BUY") === (d > 0)) FLOW.agree++; }
   FLOW.lastPx = price; FLOW.lastDir = d;
   if (!FLOW.since) FLOW.since = Date.now() / 1000;
-  FLOW.tr.push({ t, usd: price * size, d });
-  const cut = Date.now() / 1000 - FLOW_KEEP; while (FLOW.tr.length && FLOW.tr[0].t < cut) FLOW.tr.shift();
+  flowBucket(t, price * size, d);
 }
 function flowShare(win) {        // share of traded dollars that were buyers taking the ask, over the last `win` seconds
-  const cut = Date.now() / 1000 - win; let b = 0, all = 0, n = 0, nb = 0;
-  for (let i = FLOW.tr.length - 1; i >= 0 && FLOW.tr[i].t >= cut; i--) { const x = FLOW.tr[i]; all += x.usd; n++; if (x.d > 0) { b += x.usd; nb++; } }
-  return all > 0 ? { buy: b / all, usd: all, n, nb } : null;
+  const now = Math.floor(Date.now() / 1000); let b = 0, all = 0, n = 0;
+  for (let t = now - win; t <= now; t++) { const x = FLOW.bk.get(t); if (x) { b += x[0]; all += x[0] + x[1]; n += x[2]; } }
+  return all > 0 ? { buy: b / all, usd: all, n } : null;
 }
+const flowWarm = () => (FLOW.since && Date.now() / 1000 - FLOW.since >= 45) || (FLOW.bk.size && Math.min(...FLOW.bk.keys()) <= Date.now() / 1000 - 60);
 const fee7 = px => 0.07 * px * (1 - px);
 function callModel() {           // Kalshi mode: the settle model's odds against Kalshi's live prices
   if (S.src !== "kalshi") return null;
@@ -1000,7 +1047,7 @@ function recText(s, fallback) {
   return [`Paper: won ${s.wins} of ${s.bets}${pnl}, needs ${Math.round((s.breakEven || 0) * 100)}% to break even; ${v}.`, s.verdict === "edge" ? "" : s.pnl < 0 ? "bad" : "meh"];
 }
 function callCompute() {
-  const kal = S.src === "kalshi", f1 = flowShare(60), f5 = flowShare(FLOW_KEEP), warm = FLOW.since && Date.now() / 1000 - FLOW.since >= 45;
+  const kal = S.src === "kalshi", f1 = flowShare(60), f5 = flowShare(FLOW_KEEP), warm = flowWarm();
   const book = SIG.ema, m = callModel();
   const flowLean = warm && f1 && f5 && f1.usd >= CALL_FLOW_MIN_USD * (base() === "BTC" ? 1 : 0.1)
     ? (f1.buy >= CALL_FLOW[0] && f5.buy >= CALL_FLOW[1] ? 1 : f1.buy <= 1 - CALL_FLOW[0] && f5.buy <= 1 - CALL_FLOW[1] ? -1 : 0) : null;
@@ -1023,6 +1070,7 @@ function callCompute() {
 }
 function renderCall() {
   const c = callCompute(), pill = $("callPill");
+  FLOW.calls.set(Math.floor(Date.now() / 1000) - 1, c.call); flowSeries();
   const lbl = c.call > 0 ? (c.kal ? "BUY ▲ UP" : "BUY ▲") : c.call < 0 ? (c.kal ? "BUY ▼ DN" : "SELL ▼") : "WAIT";
   setTxt("callPill", lbl); pill.className = c.call > 0 ? "buy" : c.call < 0 ? "sell" : "";
   setTxt("callWhy", c.why);
@@ -1461,7 +1509,7 @@ function hmSample() {
 function recalc() {
   if (!S.last) return;
   const center = S.last, range = S.v.rangeT;
-  const chartH = Math.max(100, H - VOL_H - TIME_H - PAD_T);
+  const chartH = Math.max(100, H - VOL_H - FLOW_H - TIME_H - PAD_T);
   const bStep = niceStep((2 * center * range) / Math.max(40, chartH / 5));
   // bucket a wider band than visible so bars are ready while the view glides
   const lo = Math.floor(center * (1 - range * 1.6) / bStep) * bStep, hi = center * (1 + range * 1.6);
@@ -1497,7 +1545,7 @@ function recalc() {
 }
 
 // ======================= drawing (every frame) =======================
-let AXIS_W = 78, DEPTH_W = 170, VOL_H = 54;
+let AXIS_W = 78, DEPTH_W = 170, VOL_H = 54, FLOW_H = 0;
 const TIME_H = 22, PAD_T = 10;
 let dpr = 1, W = 0, H = 0;
 function resize() {
@@ -1508,6 +1556,8 @@ function resize() {
   const autoDepth = small ? Math.round(clamp(W * 0.2, 64, 120)) : 170;
   DEPTH_W = !S.showBook ? 0 : clamp(S.depthW || autoDepth, 50, Math.max(60, W * 0.45));
   VOL_H = H < 300 ? 26 : small ? 36 : 54;
+  FLOW_H = S.showFlow && H >= 340 ? (small ? 50 : 70) : 0;
+  $("help").style.bottom = (VOL_H + FLOW_H + TIME_H + 6) + "px";
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
@@ -1521,7 +1571,7 @@ const F = (w, px) => `${w ? w + " " : ""}${px}px ${TH.mono}`;
 function frame(dt) {
   const v = S.v;
   ctx.fillStyle = TH.bg; ctx.fillRect(0, 0, W, H);
-  const chartR = W - AXIS_W - DEPTH_W, chartB = H - VOL_H - TIME_H;
+  const chartR = W - AXIS_W - DEPTH_W, chartB = H - VOL_H - FLOW_H - TIME_H, volTop = chartB + FLOW_H;
   if (!S.last || !S.calc || chartR < 100) {
     ctx.fillStyle = TH.axis; ctx.font = F("", 13); ctx.textBaseline = "top";
     ctx.fillText(S.bookReady ? "Waiting for price…" : "Connecting to Coinbase live feed…", 20, 30);
@@ -1649,18 +1699,19 @@ function frame(dt) {
 
   // ---- volume
   let vMax = 1e-9; for (let i = iFirst; i <= iLast; i++) vMax = Math.max(vMax, S.candles[i].v);
-  ctx.save(); ctx.beginPath(); ctx.rect(0, chartB, chartR, VOL_H + TIME_H); ctx.clip();
+  if (FLOW_H) drawFlowPane(chartR, chartB, FLOW_H, xOfIdx, n, slot);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, volTop, chartR, VOL_H + TIME_H); ctx.clip();
   for (let i = iFirst; i <= iLast; i++) {
     const c = S.candles[i], x = xOfIdx(i), h = (c.v / vMax) * (VOL_H - 8);
     ctx.fillStyle = c.c >= c.o ? `rgba(${TH.upA},.4)` : `rgba(${TH.downA},.4)`;
-    ctx.fillRect(x - cw / 2, chartB + VOL_H - h, cw, h);
+    ctx.fillRect(x - cw / 2, volTop + VOL_H - h, cw, h);
   }
   ctx.fillStyle = TH.axis; ctx.font = F("", 10.5); ctx.textBaseline = "top"; ctx.textAlign = "center";
   const every = Math.max(1, Math.ceil((S.tf < 60 ? 110 : 80) / slot));
   for (let i = iLast; i >= iFirst; i--) {
     if ((S.candles[i].t / S.tf) % every) continue;
     const d = new Date(S.candles[i].t * 1000);
-    ctx.fillText(d.toLocaleTimeString([], S.tf < 60 ? { hour: "numeric", minute: "2-digit", second: "2-digit" } : { hour: "numeric", minute: "2-digit" }), xOfIdx(i), chartB + VOL_H + 5);
+    ctx.fillText(d.toLocaleTimeString([], S.tf < 60 ? { hour: "numeric", minute: "2-digit", second: "2-digit" } : { hour: "numeric", minute: "2-digit" }), xOfIdx(i), volTop + VOL_H + 5);
   }
   ctx.textAlign = "left"; ctx.restore();
 
@@ -1672,7 +1723,9 @@ function frame(dt) {
   ctx.strokeStyle = TH.sep; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(chartR + 0.5, 0); ctx.lineTo(chartR + 0.5, H);
   ctx.moveTo(chartR + AXIS_W + 0.5, 0); ctx.lineTo(chartR + AXIS_W + 0.5, H);
-  ctx.moveTo(0, chartB + 0.5); ctx.lineTo(chartR, chartB + 0.5); ctx.stroke();
+  ctx.moveTo(0, chartB + 0.5); ctx.lineTo(chartR, chartB + 0.5);
+  if (FLOW_H) { ctx.moveTo(0, volTop + 0.5); ctx.lineTo(chartR + AXIS_W, volTop + 0.5); ctx.moveTo(chartR, chartB + 0.5); ctx.lineTo(chartR + AXIS_W, chartB + 0.5); }
+  ctx.stroke();
 
   // ---- depth panel (eased bars)
   if (DEPTH_W > 0) {
@@ -1734,6 +1787,52 @@ function frame(dt) {
     tip.style.display = "block";
     tip.style.left = Math.min(S.mouse.x + 14, W - 190) + "px"; tip.style.top = (my + 14) + "px";
   } else tip.style.display = "none";
+}
+
+// ---- flow pane: 60 s buyer share of Coinbase trades over time, the BUY / SELL lines, and the call strip
+function drawFlowPane(chartR, top, h, xOfIdx, n, slot) {
+  const C = S.candles, ser = FLOW.ser, UPV = CALL_FLOW[0], DNV = 1 - CALL_FLOW[0];   // 60% / 40%
+  const stripH = 4, pt = top + stripH + 6, pb = top + h - 6, yv = v => pt + (1 - v) * (pb - pt);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, top + 1, chartR + AXIS_W, h - 1); ctx.clip();
+  // zones + guide lines
+  ctx.fillStyle = `rgba(${TH.upA},.06)`; ctx.fillRect(0, yv(1), chartR, yv(UPV) - yv(1));
+  ctx.fillStyle = `rgba(${TH.downA},.06)`; ctx.fillRect(0, yv(DNV), chartR, yv(0) - yv(DNV));
+  ctx.setLineDash([3, 4]); ctx.lineWidth = 1;
+  for (const [v, col] of [[UPV, `rgba(${TH.upA},.55)`], [0.5, TH.grid], [DNV, `rgba(${TH.downA},.55)`]]) {
+    ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(0, Math.round(yv(v)) + 0.5); ctx.lineTo(chartR, Math.round(yv(v)) + 0.5); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.font = F("", 10); ctx.textBaseline = "middle"; ctx.fillStyle = TH.axis;
+  const lastV = (() => { for (let i = ser.length - 1; i >= 0; i--) if (ser[i].v != null) return ser[i].v; return null; })();
+  const tagY = lastV == null ? -99 : clamp(yv(lastV), top + 9, top + h - 9);
+  if (Math.abs(tagY - yv(UPV)) > 13) ctx.fillText("BUY 60%", chartR + 8, yv(UPV));
+  if (Math.abs(tagY - yv(DNV)) > 13) ctx.fillText("SELL 40%", chartR + 8, yv(DNV));
+  if (C.length && ser.length) {
+    const lastT = C[n - 1].t, x0 = xOfIdx(n - 1), tx = t => x0 + ((t - lastT) / S.tf - 0.5) * slot;
+    const step = Math.max(1, Math.floor(S.tf / slot / 1.5));       // about one point per 1.5 px
+    const iStart = Math.max(0, ser.findIndex(p => tx(p.t) >= -4));
+    // call strip: what the bar said while the app was open
+    for (let i = iStart; i < ser.length; i++) { const c = ser[i].call; if (!c) continue;
+      ctx.fillStyle = c > 0 ? TH.up : TH.down; const xa = tx(ser[i].t); ctx.fillRect(xa, top + 3, Math.max(1, tx(ser[i].t + 1) - xa + 0.5), stripH); }
+    // the line, coloured by zone
+    ctx.lineWidth = 1.6; ctx.lineJoin = "round";
+    let prev = null;
+    for (let i = iStart; i < ser.length; i += step) {
+      const p = ser[i]; if (p.v == null) { prev = null; continue; }
+      const x = tx(p.t + 0.5), yy = yv(p.v);
+      if (prev) { ctx.strokeStyle = p.v >= UPV ? TH.up : p.v <= DNV ? TH.down : "#8a97a6";
+        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(x, yy); ctx.stroke(); }
+      prev = [x, yy];
+    }
+    if (lastV != null) { const v = lastV, yy = tagY, col = v >= UPV ? TH.up : v <= DNV ? TH.down : "#8a97a6";
+      ctx.fillStyle = col; ctx.fillRect(chartR + 1, yy - 8, AXIS_W - 2, 16);
+      ctx.fillStyle = "#03110e"; ctx.font = F(700, 10.5); ctx.fillText(`${Math.round(v * 100)}% buy`, chartR + 5, yy); }
+  }
+  ctx.font = F("", 10); ctx.textBaseline = "top"; ctx.fillStyle = TH.axis;
+  const lbl = S.small ? "FLOW · buyers 60s" : "TRADE FLOW · buyer share of Coinbase volume, last 60 s · strip = the call";
+  ctx.fillStyle = TH.tagBg; ctx.fillRect(6, top + stripH + 5, ctx.measureText(lbl).width + 8, 14);
+  ctx.fillStyle = TH.axis; ctx.fillText(lbl, 10, top + stripH + 7);
+  ctx.restore();
 }
 
 // ---- header + wall list (5x/sec, so text doesn't flicker)
@@ -1979,7 +2078,7 @@ function restart() {
   hmReset();
   $("title").textContent = S.src === "kalshi" ? `${base()} · Kalshi index` : S.product; document.title = `${S.product} · High Table`;
   $("walls").innerHTML = `<span class="hint">Connecting to Coinbase…</span>`;
-  OFF.q15.clear(); OFF.val = null; sigLoad(); flowReset(); RES.rows = []; RES.coin = null; setTimeout(() => loadResults(true), 2000); setTimeout(() => { pushSync(); pullRelaySignals(); }, 1500);
+  OFF.q15.clear(); OFF.val = null; sigLoad(); flowReset(); if (S.tf >= 60) { const g = S.gen; setTimeout(() => flowHistory(g), 800); } RES.rows = []; RES.coin = null; setTimeout(() => loadResults(true), 2000); setTimeout(() => { pushSync(); pullRelaySignals(); }, 1500);
   connect(); connectExchanges(); relayConnect(); loadCandles();
 }
 function setSrc(src) {
@@ -2157,7 +2256,8 @@ window.addEventListener("orientationchange", () => setTimeout(resize, 250));
 $("gear").onclick = e => { e.stopPropagation(); document.body.classList.toggle("settings"); };
 cv.addEventListener("pointerdown", () => document.body.classList.remove("settings"));
 $("showBook").onchange = e => { S.showBook = e.target.checked; save(); resize(); };
-function save() { try { localStorage.setItem("walls.prefs", JSON.stringify({ src: S.src, product: S.product, tf: S.tf, sens: S.sens, heat: S.heat, line: S.line, showBook: S.showBook, range: S.v.rangeT })); } catch {} }
+$("showFlow").onchange = e => { S.showFlow = e.target.checked; save(); resize(); };
+function save() { try { localStorage.setItem("walls.prefs", JSON.stringify({ src: S.src, product: S.product, tf: S.tf, sens: S.sens, heat: S.heat, line: S.line, showBook: S.showBook, showFlow: S.showFlow, range: S.v.rangeT })); } catch {} }
 function loadPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem("walls.prefs") || "{}");
@@ -2168,6 +2268,7 @@ function loadPrefs() {
     if (p.heat === false) { S.heat = false; $("heat").checked = false; }
     if (p.line === false) { S.line = false; $("line").checked = false; }
     if (p.showBook === false) { S.showBook = false; $("showBook").checked = false; }
+    if (p.showFlow === false) { S.showFlow = false; $("showFlow").checked = false; }
     if (p.range) { S.v.rangeT = S.v.range = p.range; $("range").value = [0.0025,0.005,0.01,0.02,0.05].includes(p.range) ? String(p.range) : ""; }
     const dw = +localStorage.getItem("walls.depthW"); if (dw) S.depthW = dw;
   } catch {}
