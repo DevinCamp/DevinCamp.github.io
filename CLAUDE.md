@@ -23,7 +23,7 @@ older personal site; leave it alone unless asked.
   - Kalshi mode shows the 15-min target (average of the 60 s before the window opened), the last-60 s average, countdowns, a gold target line, and the **past 15-min results** panel.
 - **Up/down alerts**: buyers vs sellers within ±0.25% of mid on the Coinbase book, EMA-smoothed, with thresholds by sensitivity (low 70/30, med 64/36, high 58/42). Fires once, re-arms when the reading crosses back toward 50%, 5-min cooldown. Draws ▲/▼ markers, notifies in-app, and sends closed-app push via the relay. The relay uses the **same rules**; keep the two in sync.
 - Settings persist in `localStorage` (`walls.prefs`, `walls.relay`, `walls.sigprefs`, `walls.push`, `walls.sig.<product>`).
-- Debug handle: `window.__walls` = `{ S, IX, EX, SIG, RES }`.
+- Debug handle: `window.__walls` = `{ S, IX, EX, SIG, RES, FLOW }`.
 - **When you change `walls/index.html`, bump `CACHE` in `walls/sw.js`** (`walls-vN`) so installed apps pick up the update. The in-app ⟳ button also forces it.
 
 ## The relay (`kalshi-relay/src/index.js`)
