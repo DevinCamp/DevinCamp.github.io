@@ -65,7 +65,7 @@ Before you change `kalshi-relay/src/index.js`, check the diff against this list.
 | Per-bet cap | `LIVE_MAX_STAKE`, `LIVE_FLAT_STAKE` | $1 flat (`LIVE_FLAT_STAKE`), never more than 10% of the pot (hard max 20%, `Math.min(0.2, …)`) or half Kelly (`liveSize`) |
 | Underdog bets (loosened on Devin's ask, Dec 3) | `LIVE_TARGET_WIN`, `LIVE_BIG_MAX`, `liveTargetSize` | buys enough to win $7 only when that costs ≤ 10% of the pot (`LIVE_BIG_MAX` default 10%, hard max 20%); skips half Kelly; all other guards apply |
 | Earn-your-size ladder (Devin chose it, Dec 10) | `LIVE_LADDER`, `liveLadder`, `withLadder` | flat stake and pot ×3 after 100+ settled **live** bets of the current strategy with luck-check z ≥ 2, ×5 at 200+; back to ×1 the moment z < 2 (stateless). Steps are hard-coded; Secret `LIVE_LADDER=off` pins ×1. Floor, order cap, price limit and `$7` underdog target don't scale; % caps and the daily loss stop scale with the pot |
-| Daily loss stop | `LIVE_DAILY_LOSS`, `liveGate` | 20% of the budget |
+| Daily loss stop | `LIVE_DAILY_LOSS`, `liveGate` | 20% of the budget. One-day exception on Devin's ask: $10 on 2026-12-30 UTC only (`LIVE_DAILY_LOSS_ONCE`); it expires by itself |
 | Floor | `LIVE_FLOOR`, `liveGate` | stop when the pot is under $10 |
 | Daily order cap | `LIVE_MAX_ORDERS_DAY` | 30 |
 | One order per window | `liveMaybeTrade` | `st.orders.some(o => o.close === close)` |

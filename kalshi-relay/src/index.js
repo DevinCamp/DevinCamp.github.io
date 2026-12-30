@@ -199,7 +199,7 @@ export class Relay extends DurableObject {
   liveConfig() {
     const e = this.env || {}, n = (v, d) => { const x = num(v); return x == null ? d : x; };
     return { on: String(e.LIVE_TRADING || "").toLowerCase() === "on", hasKey: !!(e.KALSHI_TRADE_KEY_ID && e.KALSHI_TRADE_PRIVATE_KEY),
-      budget: n(e.LIVE_BUDGET, 25), maxStake: Math.min(0.2, n(e.LIVE_MAX_STAKE, 0.10)), dailyLoss: n(e.LIVE_DAILY_LOSS, 0.20),
+      budget: n(e.LIVE_BUDGET, 25), maxStake: Math.min(0.2, n(e.LIVE_MAX_STAKE, 0.10)), dailyLoss: n(e.LIVE_DAILY_LOSS, 0.20), dailyLossOnce: LIVE_DAILY_LOSS_ONCE,
       floor: n(e.LIVE_FLOOR, 10), maxOrdersDay: n(e.LIVE_MAX_ORDERS_DAY, 30),
       horizons: String(e.LIVE_HORIZONS || "300").split(",").map(x => +x.trim()).filter(Boolean),
       limitCents: Math.min(LIVE_LIMIT_MAX_CENTS, Math.max(0, n(e.LIVE_LIMIT_CENTS, 1))),   // how far above the ask the bot's buy limit may go
@@ -808,7 +808,7 @@ function lastTrade(j) {
 }
 let LIVE_RETRY_MS = 1000;
 const LIVE_ALERT_GAP_S = 6 * 3600;   // the same "couldn't bet" alert at most every 6 h
-const RELAY_VERSION = "2026-12-30.betpush";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-30.losstoday";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -1044,13 +1044,20 @@ function liveAccount(st, cfg) {      // the bot's own $ pot: budget + settled P&
   return { realized, openCost, equity: +(cfg.budget + realized).toFixed(2), available: +(cfg.budget + realized - openCost).toFixed(2),
     todayPnl: +today.reduce((a, o) => a + (o.pnl || 0), 0).toFixed(2), wins: settled.filter(o => o.won && o.filled).length, filledBets: settled.filter(o => o.filled).length };
 }
+// One-day exception Devin asked for on Dec 30: stop at a $10 loss that UTC day instead of 20% of the budget ($5). Any other
+// day ignores it, so the normal limit is back at 00:00 UTC with no deploy. Don't change the date or amount unless Devin asks.
+const LIVE_DAILY_LOSS_ONCE = { day: "2026-12-30", dollars: 10 };
+function dailyLossLimit(cfg, day) {  // $ the bot may lose on this UTC day before it stops
+  const normal = cfg.dailyLoss * cfg.budget, once = cfg.dailyLossOnce;
+  return once && once.day === day ? Math.max(normal, once.dollars) : normal;
+}
 function liveGate(st, cfg, nowMs) {  // reason the bot must not trade right now, or null
   if (!cfg.on) return "LIVE_TRADING is not on";
   if (!cfg.hasKey) return "no trading key set";
   if (st.halted) return "stopped" + (st.haltReason ? ": " + st.haltReason : "");
   const a = liveAccount(st, cfg), day = new Date(nowMs).toISOString().slice(0, 10);
   if (a.equity < cfg.floor) return `pot is down to $${a.equity}, below the $${cfg.floor} floor`;
-  if (a.todayPnl <= -cfg.dailyLoss * cfg.budget) return `daily loss limit hit ($${a.todayPnl})`;
+  if (a.todayPnl <= -dailyLossLimit(cfg, day)) return `daily loss limit hit ($${a.todayPnl})`;
   if (st.orders.filter(o => new Date(o.at * 1000).toISOString().slice(0, 10) === day).length >= cfg.maxOrdersDay) return "daily order limit hit";
   return null;
 }
@@ -1179,7 +1186,7 @@ function liveOrderResult(res, side) { // V2 create-order response -> our order r
   return { orderId: res.order_id || null, filled, status: filled > 0 ? (rem > 0 ? "partly filled" : "filled") : "not filled",
     ...(avgYes != null && filled > 0 ? { avg: +(side === "yes" ? avgYes : 1 - avgYes).toFixed(4) } : {}), ...(fee != null && filled > 0 ? { feeEach: fee } : {}) };
 }
-export { betMessage, liveRecord, liveLadder, withLadder, LIVE_LADDER, activeStrats, paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
+export { LIVE_DAILY_LOSS_ONCE, dailyLossLimit, betMessage, liveRecord, liveLadder, withLadder, LIVE_LADDER, activeStrats, paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
 export async function fetchBook(coin) {
   if (Date.now() >= cbBackoff.until) {
     try {

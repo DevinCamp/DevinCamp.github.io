@@ -71,6 +71,17 @@ assert.match(liveGate({ orders: [{ close: nowS, out: "down", pnl: -16, filled: 9
 assert.match(liveGate({ orders: [{ close: nowS, out: "down", pnl: -5, filled: 9 }] }, cfg, Date.now()), /daily loss/);
 assert.match(liveGate({ orders: Array.from({ length: 30 }, (_, i) => ({ close: nowS - i, at: nowS, status: "canceled", filled: 0 })) }, cfg, Date.now()), /order limit/);
 assert.equal(liveGate({ orders: [] }, cfg, Date.now()), null);
+// one-day loss limit (Devin, Dec 30): $10 on that UTC day only, the normal 20% on every other day
+{ const { LIVE_DAILY_LOSS_ONCE: once, dailyLossLimit } = M, today = new Date().toISOString().slice(0, 10);
+  assert.deepEqual(once, { day: "2026-12-30", dollars: 10 });
+  assert.equal(new Relay({ storage: {} }, {}).liveConfig().dailyLossOnce, once, "the live config carries it");
+  assert.equal(dailyLossLimit({ ...cfg, dailyLossOnce: once }, "2026-12-30"), 10);
+  for (const day of ["2026-12-29", "2026-12-31", "2027-12-30"]) assert.equal(dailyLossLimit({ ...cfg, dailyLossOnce: once }, day), 5, day);
+  const lost = pnl => ({ orders: [{ close: nowS, at: nowS, out: "down", pnl, filled: 9 }] }), on = { ...cfg, dailyLossOnce: { day: today, dollars: 10 } };
+  assert.equal(liveGate(lost(-5.35), on, Date.now()), null, "$5.35 down: may bet on the exception day");
+  assert.match(liveGate(lost(-10), on, Date.now()), /daily loss/, "stops at $10");
+  assert.match(liveGate(lost(-5.35), { ...cfg, dailyLossOnce: { day: "2000-01-01", dollars: 10 } }, Date.now()), /daily loss/, "any other day: normal limit");
+  assert.match(liveGate({ halted: true, orders: [] }, on, Date.now()), /stopped/, "Stop still wins"); }
 
 // ---- parsers
 assert.equal(parseBalance({ balance: 2512 }), 25.12); assert.equal(parseBalance({ balance_dollars: "25.12" }), 25.12);
