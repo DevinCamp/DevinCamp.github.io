@@ -339,7 +339,7 @@ console.log("live shard tests passed");
   ra.cpDone = null; await ra.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 2, "repeats after 6 h");
   // an order that goes through clears the stale skip reason
   [ra, ma, sent] = withPush(liveEnv); ma.set("live", { orders: [], lastSkip: "only $0.06 on Kalshi's crypto shard", lastSkipAt: 1 }); globalThis.fetch = kalshi();
-  await ra.checkpoints("BTC-USD", cl - 300); assert.equal(posts().length > 0, true); assert.equal(ma.get("live").lastSkip, ""); assert.equal(sent.length, 0);
+  await ra.checkpoints("BTC-USD", cl - 300); assert.equal(posts().length > 0, true); assert.equal(ma.get("live").lastSkip, ""); assert.deepEqual(sent.map(m => m.title), ["💰 Bot bet BTC UP · $2.39"], "only the bet push, no \"couldn't bet\"");
   // your own Stop: no alert
   [ra, ma, sent] = withPush(liveEnv); ma.set("live", { halted: true, haltReason: "stopped from the app", orders: [] }); globalThis.fetch = kalshi();
   await ra.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 0); assert.match(ma.get("live").lastSkip, /stopped/);
@@ -384,3 +384,30 @@ console.log("live shard tests passed");
   const [rr2, mm2] = mk(env1); mm2.set("live", { halted: false, orders: book(100, 75) }); globalThis.fetch = kalshi();
   const rep = await rr2.liveReport(); assert.equal(rep.budget, 75); assert.equal(rep.flatStake, 3); assert.equal(rep.ladder.mult, 3); assert.equal(rep.ladder.bets, 100); }
 console.log("live alert tests passed");
+
+// ---- "bot placed a bet" push: every device, once per filled order; never for a miss, a rejection or a paper bet
+{
+  const setup = env => { const [r, m] = mk(env), sent = []; r.subs = new Map([["sub:a", { sub: {} }], ["sub:b", { sub: {} }]]);
+    r.push = async (rec, msg) => { sent.push(msg); return { status: 201 }; }; return [r, m, sent]; };
+  let [rb, mb, sent] = setup(liveEnv); globalThis.fetch = kalshi();
+  await rb.checkpoints("BTC-USD", cl - 300);
+  assert.equal(sent.length, 2, "one push per device");
+  assert.equal(sent[0].title, "💰 Bot bet BTC UP · $2.39", "4 x (58c + 1.71c fee)");
+  assert.match(sent[0].body, /^4 contracts at 58¢\. Wins \$1\.61 if right\. Closes in \d+ min\.$/); assert.equal(sent[0].tag, "walls-live-bet-" + cl);
+  rb.cpDone = null; await rb.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 2, "same round: no repeat");
+  const down = M.betMessage({ side: "no", filled: 1, limit: 0.3, close: 1300 }, 1000);
+  assert.match(down.title, /BTC DOWN/); assert.match(down.body, /^1 contract at 30¢\..*Closes in 5 min/);
+  // not filled: nothing was spent, no push
+  [rb, mb, sent] = setup(liveEnv); globalThis.fetch = kalshi({ order: new Response(JSON.stringify({ order_id: "o1", fill_count: "0.00", remaining_count: "4.00" }), { status: 201 }) });
+  await rb.checkpoints("BTC-USD", cl - 300); assert.equal(mb.get("live").orders[0].status, "not filled"); assert.equal(sent.length, 0);
+  // rejected: only the "couldn't bet" alert
+  [rb, mb, sent] = setup(liveEnv); globalThis.fetch = kalshi({ order: new Response('{"error":"bad"}', { status: 400 }) });
+  await rb.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 2); assert(sent.every(m => /couldn't bet/.test(m.title)));
+  // live trading off (paper only), or LIVE_BET_PUSH=off: no push
+  for (const env of [{ ...liveEnv, LIVE_TRADING: undefined }, { ...liveEnv, LIVE_BET_PUSH: "off" }]) {
+    [rb, mb, sent] = setup(env); globalThis.fetch = kalshi(); await rb.checkpoints("BTC-USD", cl - 300); assert.equal(sent.length, 0); }
+  // a push failure leaves the saved order and trading state alone
+  [rb, mb] = setup(liveEnv); rb.getSubs = async () => { throw new Error("no storage.list"); }; globalThis.fetch = kalshi();
+  await rb.checkpoints("BTC-USD", cl - 300); assert.equal(mb.get("live").orders[0].filled, 4); assert.equal(mb.get("live").lastErr || "", "");
+}
+console.log("live bet push tests passed");
