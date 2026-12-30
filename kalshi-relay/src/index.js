@@ -268,6 +268,19 @@ export class Relay extends DurableObject {
     if (o.status === "error") await this.deskLog({ kind: "ERROR", what: "live " + what, why: o.error.replace(/^Kalshi POST \S+ /, "") });
     else if (o.filled > 0) await this.deskLog({ kind: "BET", what: `${o.side.toUpperCase()} ×${o.filled} @ ${fmtC(o.avg != null ? o.avg : o.limit)}`, why: `${strategy === "model" ? "model" : CANDLE_STRATS[strategy].label + " ·"} ${fmtPct(o.q)} · edge +${fmtPts(o.edge)}${o.big ? ` · underdog: aiming to win $${cfg.targetWin}` : ""} · real money` });
     else await this.deskLog({ kind: "MISS", what: "live " + what, why: "not filled: price moved past the limit · nothing spent" });
+    if (o.filled > 0) await this.betPush(o);
+  }
+  // Push "the live bot placed a bet" to every push device, once per filled order (secret LIVE_BET_PUSH=off stops them).
+  // Runs after the order is saved and logged, and never throws: a push problem can't touch trading.
+  async betPush(o) {
+    if (String((this.env || {}).LIVE_BET_PUSH || "").toLowerCase() === "off") return;
+    try {
+      const msg = betMessage(o, Date.now() / 1000), subs = await this.getSubs();
+      for (const [k, r] of subs) {
+        const res = await this.push(r, msg);
+        if (res.status === 404 || res.status === 410) { subs.delete(k); await this.ctx.storage.delete(k); }
+      }
+    } catch (e) { console.log("bet push failed: " + String(e.message || e).slice(0, 120)); }
   }
   async liveHold(st, d, why, alertKey) {   // the live bot had a bet but couldn't place it: record why, log it, and alert if it needs you
     st.lastSkip = why; st.lastSkipAt = Math.floor(Date.now() / 1000); await this.ctx.storage.put("live", st);
@@ -795,7 +808,7 @@ function lastTrade(j) {
 }
 let LIVE_RETRY_MS = 1000;
 const LIVE_ALERT_GAP_S = 6 * 3600;   // the same "couldn't bet" alert at most every 6 h
-const RELAY_VERSION = "2026-12-10.ladder";   // shown on /status; bump on relay changes
+const RELAY_VERSION = "2026-12-30.betpush";   // shown on /status; bump on relay changes
 export function _setLiveRetryMs(ms) { LIVE_RETRY_MS = ms; }   // tests only
 // Kalshi order book -> Yes quote. The book lists bids only: best Yes ask = 1 - best No bid. Dollar or cent fields.
 function quoteFromBook(j) {
@@ -1154,12 +1167,19 @@ function liveOrderBody(ticker, id, side, limit, count, ranges) {
   return { ticker, client_order_id: id, side: side === "yes" ? "bid" : "ask", count: String(count), price: yesPx.toFixed(4),
     time_in_force: "immediate_or_cancel", self_trade_prevention_type: "taker_at_cross", limitOurSide: +(side === "yes" ? yesPx : 1 - yesPx).toFixed(4) };
 }
+function betMessage(o, nowS) {       // the push for a filled live order: side, cost with fee, price, and what a win makes
+  const price = o.avg != null ? o.avg : o.limit, fee = o.feeEach != null ? o.feeEach : kalshiFee(price);
+  const cost = o.filled * (price + fee), min = Math.max(1, Math.round((o.close - nowS) / 60));
+  return { title: `💰 Bot bet BTC ${o.side === "yes" ? "UP" : "DOWN"} · $${cost.toFixed(2)}`,
+    body: `${o.filled} contract${o.filled === 1 ? "" : "s"} at ${fmtC(price)}. Wins $${(o.filled - cost).toFixed(2)} if right. Closes in ${min} min.`,
+    tag: "walls-live-bet-" + o.close };   // one tag per round, so a new bet doesn't replace the last one
+}
 function liveOrderResult(res, side) { // V2 create-order response -> our order record (prices on our side)
   const filled = num(res.fill_count) ?? 0, rem = num(res.remaining_count), avgYes = num(res.average_fill_price), fee = num(res.average_fee_paid);
   return { orderId: res.order_id || null, filled, status: filled > 0 ? (rem > 0 ? "partly filled" : "filled") : "not filled",
     ...(avgYes != null && filled > 0 ? { avg: +(side === "yes" ? avgYes : 1 - avgYes).toFixed(4) } : {}), ...(fee != null && filled > 0 ? { feeEach: fee } : {}) };
 }
-export { liveRecord, liveLadder, withLadder, LIVE_LADDER, activeStrats, paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
+export { betMessage, liveRecord, liveLadder, withLadder, LIVE_LADDER, activeStrats, paperExit, paperExitSim, liveTargetSize, candles1m, histGap, packHist, unpackHist, luckCheck, dailyStandings, CANDLE_STRATS, candleDecide, paperEdge, lastTrade, yesFromMarket, quoteFromBook, paperDecide, paperSim, paperBreakdown, paperDaily, liveResult, liveAccount, liveGate, liveLimit, liveSize, parseBalance, parseShardBalances, shardBalance, manualSpentToday, parseFilled, parseFills, snapPrice, liveOrderBody, liveOrderResult };
 export async function fetchBook(coin) {
   if (Date.now() >= cbBackoff.until) {
     try {
